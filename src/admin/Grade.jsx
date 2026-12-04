@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { ArrowRightLeft, CalendarDays, ChevronLeft, ChevronRight, Download, FileText, Loader2, Lock, Printer, Search, Sparkles, X } from 'lucide-react'
+import { ArrowRightLeft, CalendarDays, Clapperboard, ChevronLeft, ChevronRight, Download, FileText, Loader2, Lock, Printer, Search, Sparkles, X } from 'lucide-react'
 import { mensagemDeErro, supabase } from '../supabase.js'
 import { hojeSP } from '../store.jsx'
 import { Card, Vazio } from '../ui.jsx'
 import { Carregando } from '../auth.jsx'
 import { Botao, Campo, inputCls } from './comum.jsx'
+import { fmtDuracao, videosDe } from '../anuncios.jsx'
 
 // Grade de inserções: todos os dias, das 9h às 18h, de meia em meia hora, com 2 posições por horário
 // (antes e depois de responder). Cada posição tem 30 s: dois anúncios de 15 s (1ª e 2ª parte) ou um de 30 s.
@@ -48,6 +49,9 @@ const SITUACAO = {
 const ORIGEM = { auto: 'Automática', manual: 'Manual', fixo: 'Fixa' }
 // Duração do anúncio do anunciante: 15 ou 30 s (sem duração no cadastro = 15)
 const segundosDe = (p) => ((p?.duracao_segundos ?? 15) > 15 ? 30 : 15)
+// Vídeos do anunciante (só anunciantes de vídeo têm vídeos para escolher)
+const videosDoAnunciante = (p) => (p?.tipo === 'video' ? videosDe(p) : [])
+const nomeVideo = (p, id) => videosDoAnunciante(p).find((v) => v.id === id)?.nome ?? 'removido'
 const PARTES = [1, 2]
 
 export default function Grade() {
@@ -56,7 +60,7 @@ export default function Grade() {
   useEffect(() => {
     supabase
       .from('patrocinadores')
-      .select('id, nome, ativo, inicio, fim, modalidade, espacos, horarios_fixos, duracao_segundos')
+      .select('id, nome, ativo, inicio, fim, modalidade, espacos, horarios_fixos, duracao_segundos, tipo, videos, video_url, video_vertical')
       .order('nome')
       .then(({ data }) => setPatrocinadores(data ?? []))
   }, [])
@@ -98,7 +102,7 @@ function GradeMes({ patrocinadores }) {
   const carregar = useCallback(async () => {
     const { data, error } = await supabase
       .from('grade_insercoes')
-      .select('id, data, horario, posicao, parte, patrocinador_id, origem, veiculada_em')
+      .select('id, data, horario, posicao, parte, patrocinador_id, origem, veiculada_em, video_id, video_veiculado')
       .gte('data', `${mes}-01`)
       .lte('data', ultimo(diasDoMes(mes)))
     if (error) return setErro(mensagemDeErro(error))
@@ -213,13 +217,14 @@ function GradeMes({ patrocinadores }) {
                               <button
                                 key={parte}
                                 type="button"
-                                title={`${fmtData(d)} ${h} · ${pos.nome}${alto ? '' : ` · ${parte}ª parte`}${p ? ` · ${p.nome} (${segundosDe(p)} s)` : ' · vago'}${item?.origem === 'fixo' ? ' (fixo)' : ''}`}
+                                title={`${fmtData(d)} ${h} · ${pos.nome}${alto ? '' : ` · ${parte}ª parte`}${p ? ` · ${p.nome} (${segundosDe(p)} s)` : ' · vago'}${item?.origem === 'fixo' ? ' (fixo)' : ''}${item?.video_id ? ` · vídeo: ${nomeVideo(p, item.video_id)}` : ''}`}
                                 onClick={() => setEditando({ data: d, horario: h, posicao: pos.id, parte: item?.parte ?? parte, item, outro: outro && outro !== item ? outro : null })}
                                 className={`flex w-[76px] items-center gap-0.5 truncate rounded px-1 text-left text-[11px] font-semibold transition ${alto ? 'h-[42px]' : 'h-5'} ${
                                   p ? `${corDe(p.id)} text-white hover:brightness-110` : 'border border-dashed border-slate-200 text-slate-300 hover:border-marca-300 hover:text-marca-400'
                                 } ${antigo ? 'opacity-50' : ''} ${p && (!p.ativo || (p.fim && p.fim < d)) ? 'line-through' : ''}`}
                               >
                                 {item?.origem === 'fixo' && <Lock size={10} className="shrink-0" />}
+                                {item?.video_id && <Clapperboard size={10} className="shrink-0" />}
                                 <span className="truncate">{p ? p.nome : `${pos.curto} ${parte}`}</span>
                                 {alto && <span className="ml-auto shrink-0 rounded bg-white/25 px-0.5 text-[9px]">30s</span>}
                               </button>
@@ -260,6 +265,7 @@ function GradeMes({ patrocinadores }) {
 function EditarInsercao({ alvo, patrocinadores, fechar, aoSalvar }) {
   const { data, horario, posicao, parte, item, outro } = alvo
   const [escolhido, setEscolhido] = useState(item?.patrocinador_id ?? '')
+  const [video, setVideo] = useState(item?.video_id ?? '')
   const [destino, setDestino] = useState({ data, horario, posicao, parte })
   const [ocupado, setOcupado] = useState(false)
   const [erro, setErro] = useState('')
@@ -282,7 +288,29 @@ function EditarInsercao({ alvo, patrocinadores, fechar, aoSalvar }) {
     aoSalvar()
     fechar()
   }
-  const salvar = () => executar(() => supabase.rpc('grade_definir', { p_data: data, p_horario: horario, p_posicao: posicao, p_patrocinador: escolhido || null, p_parte: parte }))
+  const videos = videosDoAnunciante(porId(escolhido))
+  const mesmoAnunciante = escolhido === (item?.patrocinador_id ?? '')
+  // mesmo anunciante: só troca o vídeo; outro anunciante: troca a inserção
+  const salvar = () =>
+    executar(() =>
+      mesmoAnunciante && item
+        ? supabase.rpc('grade_escolher_video', { p_id: item.id, p_video: video || null })
+        : supabase.rpc('grade_definir', { p_data: data, p_horario: horario, p_posicao: posicao, p_patrocinador: escolhido || null, p_parte: parte, p_video: video || null }),
+    )
+  const escolherVideoFixo = () => executar(() => supabase.rpc('grade_escolher_video', { p_id: item.id, p_video: video || null }))
+  const seletorVideo = (
+    <Campo rotulo="Vídeo desta inserção">
+      <select value={video} onChange={(e) => setVideo(e.target.value)} className={inputCls}>
+        <option value="">Aleatório (sorteado quando a pergunta entra no ar)</option>
+        {videos.map((v) => (
+          <option key={v.id} value={v.id}>
+            {v.nome}
+            {v.segundos ? ` · ${fmtDuracao(v.segundos)}` : ''}
+          </option>
+        ))}
+      </select>
+    </Campo>
+  )
   const mover = () =>
     executar(() => supabase.rpc('grade_mover', { p_id: item.id, p_data: destino.data, p_horario: destino.horario, p_posicao: destino.posicao, p_parte: inteiro ? 1 : Number(destino.parte) }))
 
@@ -309,14 +337,38 @@ function EditarInsercao({ alvo, patrocinadores, fechar, aoSalvar }) {
           <p className="mt-5 flex gap-2 rounded-2xl bg-slate-50 p-4 text-base text-slate-700">
             <Lock size={20} className="mt-0.5 shrink-0" /> <span><b>{nome(item.patrocinador_id)}</b> é fixo neste horário, pelo cadastro do anunciante. Para mudar, altere os horários fixos no cadastro dele.</span>
           </p>
-        ) : antigo ? (
+        ) : null}
+        {fixo && !antigo && videos.length > 1 && (
+          <div className="mt-4 space-y-3">
+            {seletorVideo}
+            <Botao className="w-full" onClick={escolherVideoFixo} disabled={ocupado || video === (item?.video_id ?? '')}>
+              Salvar o vídeo
+            </Botao>
+          </div>
+        )}
+        {fixo ? null : antigo ? (
           <p className="mt-5 rounded-2xl bg-slate-50 p-4 text-base text-slate-700">
-            Este horário já passou. {item ? <>Inserção de <b>{nome(item.patrocinador_id)}</b> ({item.veiculada_em ? 'veiculada' : 'não veiculada'}).</> : 'Ficou vago.'}
+            Este horário já passou.{' '}
+            {item ? (
+              <>
+                Inserção de <b>{nome(item.patrocinador_id)}</b> ({item.veiculada_em ? 'veiculada' : 'não veiculada'})
+                {item.video_veiculado ? <>, vídeo <b>{nomeVideo(porId(item.patrocinador_id), item.video_veiculado)}</b></> : ''}.
+              </>
+            ) : (
+              'Ficou vago.'
+            )}
           </p>
         ) : (
           <div className="mt-5 space-y-5">
             <Campo rotulo="Anunciante nesta posição">
-              <select value={escolhido} onChange={(e) => setEscolhido(e.target.value)} className={inputCls}>
+              <select
+                value={escolhido}
+                onChange={(e) => {
+                  setEscolhido(e.target.value)
+                  setVideo('')
+                }}
+                className={inputCls}
+              >
                 <option value="">— Deixar vago (sem anúncio) —</option>
                 {opcoes.map((p) => (
                   <option key={p.id} value={p.id} disabled={naoCabe(p)}>
@@ -332,7 +384,8 @@ function EditarInsercao({ alvo, patrocinadores, fechar, aoSalvar }) {
                 Um anúncio de 30 s só cabe com a outra parte vaga.
               </p>
             )}
-            <Botao className="w-full" onClick={salvar} disabled={ocupado || escolhido === (item?.patrocinador_id ?? '')}>
+            {videos.length > 1 && seletorVideo}
+            <Botao className="w-full" onClick={salvar} disabled={ocupado || (mesmoAnunciante && video === (item?.video_id ?? ''))}>
               {ocupado ? <Loader2 size={18} className="animate-spin" /> : null} Salvar nesta posição
             </Botao>
 
@@ -433,13 +486,14 @@ function Relatorios({ patrocinadores }) {
   const nomeQuem = quem ? patrocinadores.find((p) => p.id === quem)?.nome : 'Todos os anunciantes'
   const periodo = `${fmtData(de)} a ${fmtData(ate)}`
 
-  const colunasLista = ['Data', 'Dia', 'Horário', 'Posição', 'Anunciante', 'Duração', 'Tipo', 'Situação']
+  const colunasLista = ['Data', 'Dia', 'Horário', 'Posição', 'Anunciante', 'Vídeo', 'Inserção', 'Tipo', 'Situação']
   const valoresLista = (l) => [
     fmtData(l.data),
     SEMANA_LONGA[diaDaSemana(l.data)],
     l.horario,
     `${l.posicao === 'antes' ? 'Antes de responder' : 'Depois de responder'}${l.segundos === 30 ? '' : ` (${l.parte ?? 1}ª parte)`}`,
     l.nome,
+    l.video ?? '',
     l.segundos ? `${l.segundos} s` : '',
     ORIGEM[l.origem],
     SITUACAO[l.situacao].nome,
@@ -561,7 +615,7 @@ function Relatorios({ patrocinadores }) {
                 </Card>
               )}
               <Card className="overflow-x-auto">
-                <table className="w-full min-w-[820px] text-base">
+                <table className="w-full min-w-[920px] text-base">
                   <thead>
                     <tr className="border-b border-slate-100 text-left text-sm text-slate-500">
                       {colunasLista.map((c) => (
@@ -576,7 +630,7 @@ function Relatorios({ patrocinadores }) {
                       const v = valoresLista(l)
                       return (
                         <tr key={i}>
-                          {v.slice(0, 7).map((c, j) => (
+                          {v.slice(0, 8).map((c, j) => (
                             <td key={j} className={`px-4 py-2.5 ${j === 4 ? 'font-semibold' : ''}`}>
                               {c}
                             </td>

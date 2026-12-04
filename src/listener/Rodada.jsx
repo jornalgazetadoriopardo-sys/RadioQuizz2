@@ -5,7 +5,7 @@ import { fmt, nomeRodada, useDados } from '../store.jsx'
 import { TextoProxima } from './TextoProxima.jsx'
 import { mensagemDeErro, supabase } from '../supabase.js'
 import { useContagem } from '../ui.jsx'
-import { BannerPatrocinadores, PecaAnuncio, liberarVideos, patrocinadoresDoEspaco, sequenciaPonderada } from '../anuncios.jsx'
+import { BannerPatrocinadores, PecaAnuncio, comVideo, liberarVideos, patrocinadoresDoEspaco, sequenciaPonderada } from '../anuncios.jsx'
 import { contarExibicao } from '../exibicoes.js'
 import { agoraServidor, instanteRodada, useRelogio } from '../relogio.js'
 
@@ -17,8 +17,15 @@ import { agoraServidor, instanteRodada, useRelogio } from '../relogio.js'
 // Ao confirmar, o servidor guarda a vaga: quem entrou com a rodada no ar responde mesmo que ela feche durante o anúncio.
 // O servidor marca a hora em que a pergunta abriu e confere a resposta (ver supabase/migrations).
 
-/** Duração do anúncio do patrocinador: 15 ou 30 segundos (escolhida no cadastro). */
-const duracaoAnuncio = (p) => ((p?.duracao_segundos ?? DURACOES.anuncioPergunta) > 15 ? 30 : 15)
+/**
+ * Quanto tempo o anúncio fica na tela: o vídeo inteiro, no tamanho em que foi enviado (duração guardada no
+ * cadastro). Banners, ou vídeo sem duração conhecida: 15 ou 30 s, conforme o cadastro.
+ */
+const tempoDoAnuncio = (p) => {
+  const s = Number(p?.videoEscolhido?.segundos)
+  if (p?.tipo === 'video' && s > 0) return Math.ceil(s)
+  return (p?.duracao_segundos ?? DURACOES.anuncioPergunta) > 15 ? 30 : 15
+}
 
 /** Fim do tempo para confirmar: o encerramento da rodada automática (null se não tiver relógio). */
 function fimDaEntrada(rodada) {
@@ -48,9 +55,17 @@ export default function Rodada({ aoSair }) {
       const i = Math.max(0, rodadas.findIndex((r) => r.id === rodada?.id))
       return seq.length ? [seq[(i + desloca) % seq.length]] : []
     }
-    const daRodada = (campo, espaco, desloca) =>
-      rodada && campo in rodada ? [rodada[campo], rodada[`${campo}2`]].map(porId).filter(Boolean) : reserva(espaco, desloca)
-    return [daRodada('patrocinador_pergunta', 'anuncio_pergunta', 0), daRodada('patrocinador_resultado', 'anuncio_resultado', 1)]
+    // cada anúncio leva o vídeo sorteado ou escolhido na grade (o mesmo para todos)
+    const daRodada = (campo, video, espaco, desloca) =>
+      rodada && campo in rodada
+        ? [
+            [rodada[campo], rodada[video]],
+            [rodada[`${campo}2`], rodada[`${video}2`]],
+          ]
+            .map(([id, v]) => comVideo(porId(id), v))
+            .filter(Boolean)
+        : reserva(espaco, desloca).map((p) => comVideo(p))
+    return [daRodada('patrocinador_pergunta', 'video_pergunta', 'anuncio_pergunta', 0), daRodada('patrocinador_resultado', 'video_resultado', 'anuncio_resultado', 1)]
   }, [patrocinadores, rodadas, rodada])
 
   if (!rodada)
@@ -72,9 +87,11 @@ export default function Rodada({ aoSair }) {
 
   // "Vou participar": o anúncio começa no próprio toque (é o que libera o som, inclusive no iPhone).
   // A pergunta abre para todos no mesmo instante: fim do tempo da rodada + duração do anúncio.
-  // Cada anúncio tem 15 ou 30 s (o vídeo mais longo é cortado); dois de 15 s tocam em sequência; sem anúncio, sem espera
-  const duracao = (p) => curto ?? duracaoAnuncio(p)
-  const segundosAnuncio1 = anuncios1.reduce((t, p) => t + duracao(p), 0)
+  // Cada vídeo toca inteiro; dois anúncios tocam em sequência; sem anúncio, sem espera.
+  // Folga de 2 s para o vídeo carregar sem ser cortado no fim.
+  const duracao = (p) => curto ?? tempoDoAnuncio(p)
+  const total = (lista) => (lista.length ? lista.reduce((t, p) => t + duracao(p), 0) + (curto ? 0 : 2) : 0)
+  const segundosAnuncio1 = total(anuncios1)
   const participar = () => {
     liberarVideos() // precisa ser no próprio toque, antes de qualquer espera
     const agora = agoraServidor().getTime()
@@ -161,7 +178,7 @@ export default function Rodada({ aoSair }) {
         <Anuncio
           key="a2"
           ativo={etapa === 'anuncio2'}
-          segundos={anuncios2.reduce((t, p) => t + duracao(p), 0)}
+          segundos={total(anuncios2)}
           espaco="anuncio_resultado"
           pecas={anuncios2}
           duracao={duracao}
@@ -309,11 +326,10 @@ function BotaoGrande({ className = 'bg-marca-700 text-white', children, ...props
 }
 
 /**
- * Anúncio entre as etapas: 1 ou 2 peças (dois de 15 s tocam em sequência, já com som).
+ * Anúncio entre as etapas: 1 ou 2 peças, que tocam em sequência, já com som (cada vídeo inteiro).
  * Fica montado (escondido) desde a etapa anterior para os vídeos já estarem carregados — e liberados para tocar
  * com som no toque em "Vou participar" / "Confira sua resposta" — quando chegar a vez deles; a contagem só começa
- * quando `ativo`. Cada peça tem o seu tempo (15 ou 30 s): passa para a seguinte quando o vídeo acaba ou o tempo dela
- * termina, o que vier primeiro.
+ * quando `ativo`. Passa para a peça seguinte quando o vídeo acaba (ou, nos banners, quando o tempo dela termina).
  */
 function Anuncio({ ativo, espaco, segundos, ate, pecas, duracao, aoTerminar, titulo, texto, cor }) {
   const [atual, setAtual] = useState(0)
@@ -338,8 +354,9 @@ function Anuncio({ ativo, espaco, segundos, ate, pecas, duracao, aoTerminar, tit
   }
   const proximaRef = useRef(proxima)
   proximaRef.current = proxima
-  // tempo de cada peça (15 ou 30 s), a partir de quando ela começou
-  const segundosDaPeca = peca ? duracao(peca) : 0
+  // tempo de cada peça, a partir de quando ela começou
+  // vídeo passa para o seguinte quando acaba (o tempo é só uma garantia, com folga); banners, no tempo certo
+  const segundosDaPeca = peca ? duracao(peca) + (peca.tipo === 'video' ? 3 : 0) : 0
   useEffect(() => {
     if (!ativo || !segundosDaPeca || acabaram) return
     const t = setTimeout(() => proximaRef.current(), segundosDaPeca * 1000)

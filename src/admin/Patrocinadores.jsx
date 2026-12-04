@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react'
-import { AlertTriangle, CalendarDays, Check, Clapperboard, Clock, ImagePlus, Images, LayoutTemplate, Loader2, Megaphone, Plus, Save, Search, Shuffle, Trash2, X } from 'lucide-react'
+import { AlertTriangle, ArrowDown, ArrowUp, CalendarDays, Check, Clapperboard, Clock, ImagePlus, Images, LayoutTemplate, Loader2, Megaphone, Plus, Save, Search, Shuffle, Trash2, X } from 'lucide-react'
 import { mensagemDeErro, supabase } from '../supabase.js'
 import { CORES, Card, ICONES_PATROCINADOR, Icone, Vazio } from '../ui.jsx'
 import { Carregando } from '../auth.jsx'
 import { hojeSP } from '../store.jsx'
-import { LAYOUTS, PecaAnuncio, PreviaBanner, ehArquivoVideo, ehShorts, patrocinadoresDoEspaco, youtubeId } from '../anuncios.jsx'
+import { LAYOUTS, PecaAnuncio, PreviaBanner, ehArquivoVideo, ehShorts, fmtDuracao, patrocinadoresDoEspaco, videosDe, youtubeId } from '../anuncios.jsx'
 import { Botao, Campo, Secao, Texto, enviarImagem, enviarVideo, inputCls, reduzirFoto, useTabela } from './comum.jsx'
 
 const TIPOS = [
@@ -29,6 +29,7 @@ const novoPatrocinador = () => ({
   duracao_segundos: null,
   video_url: '',
   video_vertical: true,
+  videos: [],
   layout: 'oferta',
   cor_primaria: '#e11d48',
   cor_secundaria: '#facc15',
@@ -59,7 +60,12 @@ const COLUNAS = Object.keys(novoPatrocinador())
 
 function validar(p) {
   if (!p.nome.trim()) return 'Informe o nome do anunciante.'
-  if (p.tipo === 'video' && !youtubeId(p.video_url) && !ehArquivoVideo(p.video_url)) return 'Cole o link do YouTube ou envie o arquivo do vídeo.'
+  if (p.tipo === 'video') {
+    const lista = videosDe(p)
+    if (!lista.length) return 'Cadastre pelo menos um vídeo.'
+    const n = lista.findIndex((v) => !youtubeId(v.url) && !ehArquivoVideo(v.url))
+    if (n >= 0) return `${lista[n].nome || `Vídeo ${n + 1}`}: cole o link do YouTube ou envie o arquivo do vídeo.`
+  }
   if (p.tipo === 'banners' && !p.banners?.length) return 'Envie pelo menos 1 banner vertical.'
   if (p.tipo === 'simples' && !p.slogan.trim()) return 'Escreva a frase do anúncio.'
   if (!p.inicio) return 'Informe a data de início da circulação.'
@@ -116,6 +122,12 @@ export default function Patrocinadores() {
     setErro('')
     const registro = Object.fromEntries(COLUNAS.map((k) => [k, rascunho[k]]))
     registro.duracao_segundos = (registro.duracao_segundos ?? 15) > 15 ? 30 : 15
+    // vídeos: a lista; o primeiro também fica como vídeo principal (para as telas que mostram um só)
+    registro.videos = videosDe(rascunho)
+    if (registro.videos.length) {
+      registro.video_url = registro.videos[0].url
+      registro.video_vertical = registro.videos[0].vertical
+    }
     registro.inicio = registro.inicio || null
     registro.fim = registro.fim || null
     registro.vezes_dia = Math.min(50, Math.max(1, Number(registro.vezes_dia) || 1))
@@ -249,7 +261,7 @@ export default function Patrocinadores() {
               </div>
             </Etapa>
 
-            {rascunho.tipo === 'video' && <ConteudoVideo p={rascunho} set={set} />}
+            {rascunho.tipo === 'video' && <ConteudoVideo key={rascunho.id} p={rascunho} set={set} />}
             {rascunho.tipo === 'simples' && <ConteudoSimples p={rascunho} set={set} />}
             {rascunho.tipo === 'automatico' && <ConteudoAutomatico p={rascunho} set={set} />}
             {antigo && (
@@ -571,7 +583,7 @@ function OndeMostrar({ p, set }) {
         {semHorizontal && <p className="mt-2 text-sm font-semibold text-ouro-700">Este anunciante ainda não tem banners horizontais: ele não vai aparecer no Banner home nem nas telas de espera.</p>}
       </div>
       <div>
-        <p className="mb-2 text-sm font-semibold">Duração do anúncio (antes ou depois de responder)</p>
+        <p className="mb-2 text-sm font-semibold">Tamanho da inserção na grade (antes ou depois de responder)</p>
         <div className="flex gap-3">
           {[15, 30].map((s) => (
             <button
@@ -585,8 +597,9 @@ function OndeMostrar({ p, set }) {
           ))}
         </div>
         <p className="mt-1.5 text-sm text-slate-500">
-          Antes e depois de responder há 30 segundos de anúncio. Com <b>15 s</b>, o anúncio pode dividir o espaço com outro de 15 s (os dois tocam em
-          sequência, com som). Com <b>30 s</b>, ocupa o espaço inteiro, sem outro anunciante junto. Vídeos mais longos que a duração são cortados.
+          Define o espaço na grade: com <b>15 s</b>, o anunciante pode dividir a posição com outro de 15 s (os dois tocam em sequência, com som); com{' '}
+          <b>30 s</b>, ocupa a posição inteira, sem outro anunciante junto. O vídeo não é cortado: toca inteiro, no tamanho em que foi enviado. Nos
+          banners, é o tempo em que ficam na tela.
         </p>
       </div>
     </div>
@@ -703,9 +716,93 @@ function ConteudoSimples({ p, set }) {
   )
 }
 
+const novoVideo = (n) => ({ id: crypto.randomUUID().slice(0, 8), nome: `Vídeo ${n}`, url: '', vertical: true, segundos: null })
+
+/** Vídeos do anunciante: vários, cada um com nome, link ou arquivo, formato e duração. */
 function ConteudoVideo({ p, set }) {
-  const id = youtubeId(p.video_url)
-  const [fonte, setFonte] = useState(ehArquivoVideo(p.video_url) ? 'arquivo' : 'youtube')
+  const lista = videosDe(p)
+  const [aberto, setAberto] = useState(lista[0]?.id ?? null)
+  const mudarLista = (nova) => set('videos', nova)
+  const mudar = (id, campos) => mudarLista(lista.map((v) => (v.id === id ? { ...v, ...campos } : v)))
+  const adicionar = () => {
+    const v = novoVideo(lista.length + 1)
+    mudarLista([...lista, v])
+    setAberto(v.id)
+  }
+  const remover = (id) => {
+    if (!confirm('Remover este vídeo do anunciante?')) return
+    mudarLista(lista.filter((v) => v.id !== id))
+  }
+  const mover = (i, d) => {
+    const nova = [...lista]
+    ;[nova[i], nova[i + d]] = [nova[i + d], nova[i]]
+    mudarLista(nova)
+  }
+  // sem nenhum vídeo ainda: já abre o primeiro para preencher
+  useEffect(() => {
+    if (!lista.length) adicionar()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  return (
+    <Etapa numero={3} titulo={`Vídeos (${lista.length})`}>
+      <p className="mb-4 text-sm leading-relaxed text-slate-600">
+        Cadastre quantos vídeos quiser. Cada vídeo toca <b>inteiro</b>, no tamanho em que foi enviado. Quando a pergunta entra no ar, o sistema sorteia um
+        dos vídeos, a não ser que você escolha o vídeo da inserção na aba <b>Grade</b>.
+      </p>
+      <div className="space-y-3">
+        {lista.map((v, i) => (
+          <div key={v.id} className={`rounded-2xl ring-2 ${aberto === v.id ? 'ring-marca-300' : 'ring-slate-200'}`}>
+            <div className="flex items-center gap-3 p-3">
+              <MiniaturaVideo v={v} />
+              <button type="button" onClick={() => setAberto(aberto === v.id ? null : v.id)} className="min-w-0 flex-1 text-left">
+                <span className="block truncate text-base font-semibold">{v.nome || `Vídeo ${i + 1}`}</span>
+                <span className="block text-sm text-slate-500">
+                  {!v.url ? 'Sem vídeo ainda' : ehArquivoVideo(v.url) ? 'Arquivo MP4' : 'YouTube'} · {v.vertical ? 'vertical' : 'horizontal'}
+                  {v.segundos ? ` · ${fmtDuracao(v.segundos)}` : v.url ? ' · duração: abra a prévia' : ''}
+                </span>
+              </button>
+              <div className="flex shrink-0 gap-1">
+                <button type="button" disabled={i === 0} onClick={() => mover(i, -1)} className="grid h-10 w-10 place-items-center rounded-xl hover:bg-slate-100 disabled:opacity-30" title="Subir">
+                  <ArrowUp size={18} />
+                </button>
+                <button type="button" disabled={i === lista.length - 1} onClick={() => mover(i, 1)} className="grid h-10 w-10 place-items-center rounded-xl hover:bg-slate-100 disabled:opacity-30" title="Descer">
+                  <ArrowDown size={18} />
+                </button>
+                <button type="button" onClick={() => remover(v.id)} className="grid h-10 w-10 place-items-center rounded-xl text-red-600 hover:bg-red-50" title="Remover vídeo">
+                  <Trash2 size={18} />
+                </button>
+              </div>
+            </div>
+            {aberto === v.id && (
+              <div className="border-t border-slate-100 p-4">
+                <EditorVideo v={v} p={p} mudar={(campos) => mudar(v.id, campos)} />
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
+      <Botao variante="secundario" className="mt-4" onClick={adicionar} disabled={lista.length >= 20}>
+        <Plus size={18} /> Adicionar outro vídeo
+      </Botao>
+    </Etapa>
+  )
+}
+
+function MiniaturaVideo({ v }) {
+  const id = youtubeId(v.url)
+  if (id) return <img src={`https://i.ytimg.com/vi/${id}/mqdefault.jpg`} alt="" className="h-14 w-20 shrink-0 rounded-lg object-cover" />
+  if (ehArquivoVideo(v.url)) return <video src={`${v.url}#t=0.5`} muted preload="metadata" className="h-14 w-20 shrink-0 rounded-lg bg-black object-cover" />
+  return (
+    <span className="grid h-14 w-20 shrink-0 place-items-center rounded-lg bg-slate-100 text-slate-400">
+      <Clapperboard size={22} />
+    </span>
+  )
+}
+
+function EditorVideo({ v, p, mudar }) {
+  const id = youtubeId(v.url)
+  const [fonte, setFonte] = useState(ehArquivoVideo(v.url) ? 'arquivo' : 'youtube')
   const [enviando, setEnviando] = useState(false)
   const [erro, setErro] = useState('')
 
@@ -716,110 +813,103 @@ function ConteudoVideo({ p, set }) {
     try {
       // lê duração e formato do próprio arquivo
       const meta = await new Promise((ok) => {
-        const v = document.createElement('video')
-        v.preload = 'metadata'
-        v.onloadedmetadata = () => ok({ duracao: v.duration, vertical: v.videoHeight > v.videoWidth })
-        v.onerror = () => ok(null)
-        v.src = URL.createObjectURL(arquivo)
+        const el = document.createElement('video')
+        el.preload = 'metadata'
+        el.onloadedmetadata = () => ok({ duracao: el.duration, vertical: el.videoHeight > el.videoWidth })
+        el.onerror = () => ok(null)
+        el.src = URL.createObjectURL(arquivo)
       })
       const url = await enviarVideo(arquivo, 'videos')
-      set('video_url', url)
-      if (meta) {
-        set('video_vertical', meta.vertical)
-        if (Number.isFinite(meta.duracao)) set('duracao_segundos', Math.min(120, Math.max(5, Math.ceil(meta.duracao))))
-      }
+      mudar({ url, ...(meta ? { vertical: meta.vertical, segundos: Number.isFinite(meta.duracao) ? Math.round(meta.duracao * 10) / 10 : null } : {}) })
     } catch (e) {
       setErro(e.message)
     }
     setEnviando(false)
   }
+  // a prévia informa a duração real do vídeo (arquivo ou YouTube)
+  const aoDuracao = (d) => {
+    const s = Math.round(d * 10) / 10
+    if (s > 0 && Math.abs(s - (Number(v.segundos) || 0)) >= 1) mudar({ segundos: s })
+  }
 
   return (
-    <Etapa numero={3} titulo="Vídeo">
-      <div className="space-y-4">
-        <div className="grid gap-3 sm:grid-cols-2">
-          {[
-            { id: 'youtube', nome: 'Link do YouTube', texto: 'Padrão. De preferência vídeo vertical (Shorts), que ocupa mais a tela do celular.' },
-            { id: 'arquivo', nome: 'Arquivo de vídeo (MP4)', texto: 'Alternativa: o vídeo fica guardado no Supabase (até 20 MB).' },
-          ].map((o) => (
-            <button
-              key={o.id}
-              type="button"
-              onClick={() => setFonte(o.id)}
-              className={`rounded-2xl p-4 text-left ring-2 transition ${fonte === o.id ? 'bg-marca-50 ring-marca-500' : 'bg-white ring-slate-200 hover:ring-slate-300'}`}
-            >
-              <span className="block text-sm font-semibold">{o.nome}</span>
-              <span className="mt-1 block text-xs leading-relaxed text-slate-500">{o.texto}</span>
-            </button>
-          ))}
+    <div className="space-y-4">
+      <Campo rotulo="Nome do vídeo (para escolher na grade e nos relatórios)">
+        <Texto valor={v.nome} onChange={(nome) => mudar({ nome })} placeholder="Ex.: Promoção de Natal" />
+      </Campo>
+      <div className="grid gap-3 sm:grid-cols-2">
+        {[
+          { id: 'youtube', nome: 'Link do YouTube', texto: 'De preferência vídeo vertical (Shorts), que ocupa mais a tela do celular.' },
+          { id: 'arquivo', nome: 'Arquivo de vídeo (MP4)', texto: 'O vídeo fica guardado no Supabase (até 20 MB). Som mais garantido.' },
+        ].map((o) => (
+          <button
+            key={o.id}
+            type="button"
+            onClick={() => setFonte(o.id)}
+            className={`rounded-2xl p-4 text-left ring-2 transition ${fonte === o.id ? 'bg-marca-50 ring-marca-500' : 'bg-white ring-slate-200 hover:ring-slate-300'}`}
+          >
+            <span className="block text-sm font-semibold">{o.nome}</span>
+            <span className="mt-1 block text-xs leading-relaxed text-slate-500">{o.texto}</span>
+          </button>
+        ))}
+      </div>
+      {fonte === 'arquivo' ? (
+        <div className="space-y-3">
+          <label className={`flex cursor-pointer items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-slate-300 p-6 text-sm font-semibold text-slate-700 hover:border-marca-400 ${enviando ? 'opacity-60' : ''}`}>
+            {enviando ? <Loader2 size={18} className="animate-spin" /> : <Clapperboard size={18} />}
+            {enviando ? 'Enviando o vídeo…' : ehArquivoVideo(v.url) ? 'Trocar o vídeo' : 'Escolher o arquivo do vídeo'}
+            <input type="file" accept="video/mp4,video/quicktime" className="hidden" disabled={enviando} onChange={(e) => escolherArquivo(e.target.files?.[0])} />
+          </label>
+          {erro && <p className="text-sm font-semibold text-red-600">{erro}</p>}
+          <p className="text-xs leading-relaxed text-slate-500">MP4 de até 20 MB. Para carregar rápido no 4G, prefira 720p ou menos.</p>
         </div>
-        {fonte === 'arquivo' && (
-          <div className="space-y-3">
-            <label className={`flex cursor-pointer items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-slate-300 p-6 text-sm font-semibold text-slate-700 hover:border-marca-400 ${enviando ? 'opacity-60' : ''}`}>
-              {enviando ? <Loader2 size={18} className="animate-spin" /> : <Clapperboard size={18} />}
-              {enviando ? 'Enviando o vídeo…' : ehArquivoVideo(p.video_url) ? 'Trocar o vídeo' : 'Escolher o arquivo do vídeo'}
-              <input type="file" accept="video/mp4,video/quicktime" className="hidden" disabled={enviando} onChange={(e) => escolherArquivo(e.target.files?.[0])} />
-            </label>
-            {ehArquivoVideo(p.video_url) && !enviando && (
-              <p className="rounded-xl bg-emerald-50 p-3 text-sm text-emerald-800">Vídeo enviado. Veja a prévia abaixo.</p>
-            )}
-            {erro && <p className="text-sm font-semibold text-red-600">{erro}</p>}
-            <p className="text-xs leading-relaxed text-slate-500">
-              MP4 de até 20 MB. Para carregar rápido no 4G e gastar pouco da internet do ouvinte, prefira vídeos curtos (15 a 30 s) em 720p ou menos.
-            </p>
-          </div>
-        )}
-        {fonte === 'youtube' && (
-          <>
+      ) : (
+        <>
           <Campo rotulo="Link do vídeo">
             <Texto
-              valor={p.video_url}
-              onChange={(v) => {
-                set('video_url', v.trim())
-                if (ehShorts(v)) set('video_vertical', true)
-              }}
+              valor={v.url}
+              onChange={(url) => mudar({ url: url.trim(), segundos: null, ...(ehShorts(url) ? { vertical: true } : {}) })}
               placeholder="https://youtu.be/... ou https://www.youtube.com/watch?v=..."
             />
           </Campo>
-          {p.video_url && !id && <p className="text-sm font-semibold text-marca-600">Não reconheci esse link. Copie o endereço pelo botão "Compartilhar" do YouTube.</p>}
-          {id && (
-            <div className="flex items-center gap-3 rounded-xl bg-emerald-50 p-3 text-sm text-emerald-800">
-              <img src={`https://i.ytimg.com/vi/${id}/mqdefault.jpg`} alt="" className="h-14 w-24 rounded-lg object-cover" />
-              <span>Vídeo reconhecido. Veja a prévia abaixo.</span>
-            </div>
-          )}
+          {v.url && !id && <p className="text-sm font-semibold text-marca-600">Não reconheci esse link. Copie o endereço pelo botão "Compartilhar" do YouTube.</p>}
           <div className="flex flex-wrap gap-3">
             {[
-              { v: false, nome: 'Horizontal (16:9)' },
-              { v: true, nome: 'Vertical (Shorts / 9:16)' },
+              { vertical: false, nome: 'Horizontal (16:9)' },
+              { vertical: true, nome: 'Vertical (Shorts / 9:16)' },
             ].map((o) => (
-              <label key={o.nome} className={`flex cursor-pointer items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold ring-2 ${p.video_vertical === o.v ? 'ring-marca-500' : 'ring-slate-200'}`}>
-                <input type="radio" name="formato" checked={p.video_vertical === o.v} onChange={() => set('video_vertical', o.v)} className="accent-marca-600" />
+              <label key={o.nome} className={`flex cursor-pointer items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold ring-2 ${v.vertical === o.vertical ? 'ring-marca-500' : 'ring-slate-200'}`}>
+                <input type="radio" name={`formato-${v.id}`} checked={v.vertical === o.vertical} onChange={() => mudar({ vertical: o.vertical })} className="accent-marca-600" />
                 {o.nome}
               </label>
             ))}
           </div>
-          <div className="rounded-xl bg-slate-50 p-4 text-xs leading-relaxed text-slate-600 ring-1 ring-slate-200">
-            <p className="font-semibold text-slate-800">No YouTube, antes de colar o link:</p>
-            <ul className="mt-1 list-disc space-y-0.5 pl-4">
-              <li>
-                Em <b>Visibilidade</b>, escolha <b>Não listado</b> (o vídeo não aparece nas buscas, mas toca no quiz).
-              </li>
-              <li>
-                Em <b>Mais opções</b>, deixe marcado <b>Permitir incorporação</b>.
-              </li>
-              <li>Se o celular bloquear o som do YouTube, aparece o botão "Ouvir com som". Para som garantido, use o arquivo MP4.</li>
-            </ul>
-          </div>
-          </>
-        )}
-      </div>
-      {(id || ehArquivoVideo(p.video_url)) && (
+          <p className="text-xs leading-relaxed text-slate-500">
+            No YouTube, deixe o vídeo como <b>Não listado</b> e com <b>Permitir incorporação</b> marcado.
+          </p>
+        </>
+      )}
+      <Campo rotulo="Duração do vídeo (segundos)">
+        <input
+          type="number"
+          min="1"
+          step="1"
+          value={v.segundos ?? ''}
+          onChange={(e) => mudar({ segundos: e.target.value ? Number(e.target.value) : null })}
+          className={`${inputCls} max-w-40`}
+          placeholder="automática"
+        />
+      </Campo>
+      <p className="-mt-2 text-xs leading-relaxed text-slate-500">
+        Preenchida sozinha pelo arquivo ou quando a prévia do YouTube carrega. Serve para todos os celulares abrirem a pergunta ao mesmo tempo, depois do
+        vídeo inteiro.
+      </p>
+      {(id || ehArquivoVideo(v.url)) && (
         <PreviaCelular titulo="Prévia: assim o vídeo aparece no celular">
-          <PecaAnuncio key={`${p.video_url}-${p.video_vertical}`} p={{ ...p, tipo: 'video' }} alturaVertical="400px" />
+          <PecaAnuncio key={`${v.url}-${v.vertical}`} p={{ ...p, tipo: 'video', video_url: v.url, video_vertical: v.vertical }} aoDuracao={aoDuracao} alturaVertical="400px" />
         </PreviaCelular>
       )}
-    </Etapa>
+    </div>
   )
 }
 
