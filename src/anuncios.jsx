@@ -43,7 +43,7 @@ export function liberarVideos() {
   for (const liberar of liberadores) liberar()
 }
 
-function VideoArquivo({ url, vertical, comSom = false, tocar = true, aoTerminar, alturaVertical }) {
+function VideoArquivo({ url, vertical, comSom = false, tocar = true, aoTerminar, aoDuracao, alturaVertical }) {
   const video = useRef(null)
   const [semSom, setSemSom] = useState(!comSom)
   const fim = useRef(aoTerminar)
@@ -104,6 +104,7 @@ function VideoArquivo({ url, vertical, comSom = false, tocar = true, aoTerminar,
           muted={!comSom}
           loop={!aoTerminar}
           onEnded={() => fim.current?.()}
+          onLoadedMetadata={(e) => Number.isFinite(e.currentTarget.duration) && aoDuracao?.(e.currentTarget.duration)}
           className="h-full w-full object-contain"
         />
       </div>
@@ -128,7 +129,7 @@ function VideoArquivo({ url, vertical, comSom = false, tocar = true, aoTerminar,
  * Sem comSom (prévia do painel): começa sozinho sem som, com o botão.
  * aoTerminar: chamado quando o vídeo acaba (sem ele, o vídeo fica repetindo).
  */
-function VideoYouTube({ url, vertical, comSom = false, tocar = true, aoTerminar, alturaVertical }) {
+function VideoYouTube({ url, vertical, comSom = false, tocar = true, aoTerminar, aoDuracao, alturaVertical }) {
   const id = youtubeId(url)
   const quadro = useRef(null)
   const [pronto, setPronto] = useState(false)
@@ -138,6 +139,8 @@ function VideoYouTube({ url, vertical, comSom = false, tocar = true, aoTerminar,
   tocarAgora.current = tocar
   const fim = useRef(aoTerminar)
   fim.current = aoTerminar
+  const duracao = useRef(aoDuracao)
+  duracao.current = aoDuracao
 
   const enviar = (func, args = []) => quadro.current?.contentWindow?.postMessage(JSON.stringify({ event: 'command', func, args }), '*')
 
@@ -160,6 +163,8 @@ function VideoYouTube({ url, vertical, comSom = false, tocar = true, aoTerminar,
       if (typeof estado === 'number') player.current.estado = estado
       if (typeof info?.muted === 'boolean') player.current.mudo = info.muted
       if (estado === 0) fim.current?.()
+      // o player informa a duração do vídeo (usada no cadastro)
+      if (typeof info?.duration === 'number' && info.duration > 0) duracao.current?.(info.duration)
       // destravando o som no toque: assim que começou, pausa e volta ao início (se ainda não é a hora dele)
       if (player.current.liberando && estado === 1) terminarLiberacao()
       if (player.current.mandouTocar && player.current.estado === 1) setMostrarBotao(player.current.mudo)
@@ -509,12 +514,32 @@ function AnuncioBanners({ p, alturaVertical }) {
   )
 }
 
+/* ---------- vários vídeos por anunciante ---------- */
+
+/** Vídeos do anunciante: a lista do cadastro (ou o vídeo único dos cadastros antigos). */
+export function videosDe(p) {
+  if (p?.videos?.length) return p.videos
+  return p?.video_url ? [{ id: 'v1', nome: 'Vídeo 1', url: p.video_url, vertical: p.video_vertical ?? true, segundos: null }] : []
+}
+
+/** O anunciante com um dos vídeos dele no lugar do vídeo principal (o escolhido; sem escolha, o primeiro). */
+export function comVideo(p, videoId) {
+  if (!p || p.tipo !== 'video') return p
+  const lista = videosDe(p)
+  const v = lista.find((x) => x.id === videoId) ?? lista[0]
+  return v ? { ...p, video_url: v.url, video_vertical: v.vertical, videoEscolhido: v } : p
+}
+
+/** "1:05", "42 s" */
+export const fmtDuracao = (s) => (!s ? '' : s >= 60 ? `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}` : `${Math.round(s)} s`)
+
 /** A peça do anúncio, conforme o tipo cadastrado. */
-export function PecaAnuncio({ p, comSom = false, tocar = true, aoTerminarVideo, alturaVertical }) {
+export function PecaAnuncio({ p, comSom = false, tocar = true, aoTerminarVideo, aoDuracao, alturaVertical }) {
   if (!p) return <Aviso texto="Espaço publicitário disponível" />
   if (p.tipo === 'video' && ehArquivoVideo(p.video_url))
-    return <VideoArquivo key={p.video_url} url={p.video_url} vertical={p.video_vertical} comSom={comSom} tocar={tocar} aoTerminar={aoTerminarVideo} alturaVertical={alturaVertical} />
-  if (p.tipo === 'video') return <VideoYouTube key={p.video_url} url={p.video_url} vertical={p.video_vertical} comSom={comSom} tocar={tocar} aoTerminar={aoTerminarVideo} alturaVertical={alturaVertical} />
+    return <VideoArquivo key={p.video_url} url={p.video_url} vertical={p.video_vertical} comSom={comSom} tocar={tocar} aoTerminar={aoTerminarVideo} aoDuracao={aoDuracao} alturaVertical={alturaVertical} />
+  if (p.tipo === 'video')
+    return <VideoYouTube key={p.video_url} url={p.video_url} vertical={p.video_vertical} comSom={comSom} tocar={tocar} aoTerminar={aoTerminarVideo} aoDuracao={aoDuracao} alturaVertical={alturaVertical} />
   if (p.tipo === 'banners') return <AnuncioBanners p={p} alturaVertical={alturaVertical} />
   if (p.tipo === 'automatico') {
     const L = LAYOUT_COMPONENTE[p.layout] ?? LayoutOferta
