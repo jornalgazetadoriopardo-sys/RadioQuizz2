@@ -29,6 +29,12 @@ npm install
 npm run dev
 ```
 
-## Publicar no Netlify
-O `netlify.toml` já está configurado (build `npm run build`, pasta `dist`).
-No Netlify: **Add new site → Import from Git →** escolha este repositório e a branch desejada → **Deploy**.
+## Publicar no servidor próprio
+O site é estático: depois de `npm run build`, tudo o que precisa ir para o servidor fica na pasta `dist`.
+1. `npm install` (só na primeira vez) e `npm run build`.
+2. Envie **o conteúdo** da pasta `dist` (não a pasta em si) para a pasta pública do site no servidor
+   (ex.: `public_html` do subdomínio quiz.difusora.fm.br), substituindo os arquivos antigos.
+   Inclua o arquivo oculto `.htaccess` (configuração para servidores Apache: abre o app em qualquer endereço e
+   evita que o celular fique com a versão antiga).
+3. Os arquivos antigos de `assets/` podem ser apagados.
+O endereço precisa ter HTTPS (sem ele o celular não instala o app nem recebe notificações).
