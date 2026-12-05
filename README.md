@@ -1,4 +1,4 @@
-# Pergunta da Hora — Quiz interativo para rádio
+# Quiz Premiado — Quiz interativo para rádio
 
 Quiz ao vivo para os ouvintes de uma rádio FM: o locutor anuncia a pergunta no ar, o ouvinte
 responde pelo celular, acumula pontos e concorre a prêmios oferecidos por patrocinadores.

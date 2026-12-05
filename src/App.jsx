@@ -50,7 +50,9 @@ function BarraTopo({ visao, trocar }) {
         <img src="/logo-difusora.png" alt={`${RADIO.nome} ${RADIO.frequencia}`} className="h-9 w-auto shrink-0 sm:h-12" />
         <div className="hidden min-w-0 border-l border-slate-200 pl-3 sm:block">
           <div className="flex items-center gap-2">
-            <h1 className="truncate font-display text-base text-marca-800">Pergunta da Hora</h1>
+            <h1 className="shrink-0">
+              <img src="/logo-quiz-premiado.png" alt="Quiz Premiado" className="h-10 w-auto sm:h-11" />
+            </h1>
             <span className="hidden items-center gap-1 rounded-full border border-marca-200 bg-marca-50 px-2 py-0.5 text-[10px] font-bold text-marca-700 sm:inline-flex">
               <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-red-500" /> NO AR
             </span>

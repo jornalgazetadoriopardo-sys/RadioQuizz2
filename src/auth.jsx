@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
 import { Copy, ExternalLink, Loader2, Mail } from 'lucide-react'
 import { LOGIN, RADIO } from './config.js'
+import { LogoQuiz } from './ui.jsx'
 import { mensagemDeErro, supabase } from './supabase.js'
 
 const AuthContext = createContext(null)
@@ -136,9 +137,12 @@ export function TelaLogin({ admin = false }) {
   return (
     <div className="fundo-marca no-scrollbar flex h-full flex-col overflow-y-auto px-7 pb-4 pt-10 text-white">
       <div className="my-auto">
-        <img src="/logo-difusora-branco.png" alt={`${RADIO.nome} ${RADIO.frequencia}`} className="h-20 w-auto self-start animate-pop" />
-        <h1 className="mt-8 font-display text-4xl font-black leading-tight">{admin ? 'Painel do Quiz' : 'Pergunta da Hora'}</h1>
-        <p className="mt-3 text-xl leading-snug text-white">
+        <LogoQuiz animado className="mx-auto w-full max-w-[320px] animate-pop" />
+        <p className="mt-1 flex items-center justify-center gap-2 text-xs font-bold uppercase tracking-widest text-white/80">
+          Um game da <img src="/logo-difusora-branco.png" alt={`${RADIO.nome} ${RADIO.frequencia}`} className="h-9 w-auto" />
+        </p>
+        <h1 className={admin ? 'mt-6 font-display text-3xl font-black leading-tight' : 'sr-only'}>{admin ? 'Painel do Quiz' : 'Quiz Premiado'}</h1>
+        <p className="mt-5 text-xl leading-snug text-white">
           {admin
             ? 'Entre com o e-mail cadastrado como administrador.'
             : `Ouça a ${RADIO.nome} ${RADIO.frequencia}, responda as perguntas e concorra a prêmios!`}

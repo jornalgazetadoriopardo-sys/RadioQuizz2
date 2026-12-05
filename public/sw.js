@@ -1,4 +1,4 @@
-// Pergunta da Hora — service worker: recebe as notificações e abre o app ao tocar.
+// Quiz Premiado — service worker: recebe as notificações e abre o app ao tocar.
 self.addEventListener('install', () => self.skipWaiting())
 self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()))
 
@@ -9,7 +9,7 @@ self.addEventListener('push', (evento) => {
   } catch {
     msg = { corpo: evento.data ? evento.data.text() : '' }
   }
-  const titulo = msg.titulo || 'Pergunta da Hora'
+  const titulo = msg.titulo || 'Quiz Premiado'
   evento.waitUntil(
     self.registration.showNotification(titulo, {
       body: msg.corpo || 'Tem pergunta nova no ar!',

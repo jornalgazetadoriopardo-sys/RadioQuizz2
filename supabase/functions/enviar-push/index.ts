@@ -1,4 +1,4 @@
-// Pergunta da Hora — função "enviar-push" (Supabase Edge Function)
+// Quiz Premiado — função "enviar-push" (Supabase Edge Function)
 //
 // Pedidos aceitos (POST, JSON):
 //   { "tipo": "chave" }                            → devolve a chave pública (gera as chaves na 1ª vez)

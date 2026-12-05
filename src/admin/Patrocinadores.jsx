@@ -622,7 +622,7 @@ function PreviaCelular({ titulo = 'Prévia no app', rotulo = 'Anúncio', childre
       <div className="mx-auto w-[280px] overflow-hidden rounded-[2.2rem] border-[9px] border-slate-800 bg-slate-50 shadow-xl">
         <div className="fundo-marca flex items-center justify-between px-3 py-2">
           <img src="/logo-difusora-branco.png" alt="" className="h-6 w-auto" />
-          <span className="text-[9px] font-extrabold uppercase tracking-wider text-ouro-300">Pergunta da Hora</span>
+          <img src="/logo-quiz-premiado.png" alt="Quiz Premiado" className="h-7 w-auto" />
         </div>
         <div className="p-3">
           <p className="mb-2 text-center text-[10px] font-bold uppercase tracking-widest text-slate-500">{rotulo}</p>
