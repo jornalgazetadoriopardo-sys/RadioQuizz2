@@ -7,11 +7,11 @@ import { mensagemDeErro, supabase } from '../supabase.js'
 import { LogoQuiz, useContagem } from '../ui.jsx'
 import { BannerPatrocinadores, PecaAnuncio, comVideo, liberarVideos, patrocinadoresDoEspaco, sequenciaPonderada } from '../anuncios.jsx'
 import { contarExibicao } from '../exibicoes.js'
-import { agoraServidor, instanteRodada, useRelogio } from '../relogio.js'
+import { instanteRodada, useRelogio } from '../relogio.js'
 
 // Fluxo de uma rodada:
-//   confirmar ("Vou participar", com o relógio da rodada) → anuncio1 (começa no toque; a contagem vai até a
-//   hora em que a pergunta abre para todos) → pergunta
+//   confirmar ("Vou participar", com o relógio da rodada) → anuncio1 (começa no toque; a pergunta abre assim
+//   que o vídeo termina, sem espera e sem cortar o vídeo) → pergunta
 //   → enviada ("Confira sua resposta") → anuncio2 → resultado
 // Os toques em "Vou participar" e "Confira sua resposta" são o que permite ao navegador tocar o vídeo já com som.
 // Ao confirmar, o servidor guarda a vaga: quem entrou com a rodada no ar responde mesmo que ela feche durante o anúncio.
@@ -39,7 +39,6 @@ export default function Rodada({ aoSair }) {
   // Fixa a rodada ao entrar, mesmo que o admin troque a rodada no ar no meio do caminho.
   const [rodada] = useState(rodadaNoAr)
   const [etapa, setEtapa] = useState('confirmar')
-  const [abrePergunta, setAbrePergunta] = useState(null) // instante em que a pergunta abre para todos
   const entrada = useRef(null) // pedido da vaga ao servidor (a pergunta só abre depois dele)
   const [pergunta, setPergunta] = useState(null)
   const [resultado, setResultado] = useState(null)
@@ -86,18 +85,11 @@ export default function Rodada({ aoSair }) {
   }
 
   // "Vou participar": o anúncio começa no próprio toque (é o que libera o som, inclusive no iPhone).
-  // A pergunta abre para todos no mesmo instante: fim do tempo da rodada + duração do anúncio.
-  // Cada vídeo toca inteiro; dois anúncios tocam em sequência; sem anúncio, sem espera.
-  // Folga de 2 s para o vídeo carregar sem ser cortado no fim.
+  // Cada vídeo toca inteiro, no tamanho em que foi enviado; dois anúncios tocam em sequência.
+  // A pergunta abre assim que o último vídeo termina (sem anúncio, abre na hora).
   const duracao = (p) => curto ?? tempoDoAnuncio(p)
-  const total = (lista) => (lista.length ? lista.reduce((t, p) => t + duracao(p), 0) + (curto ? 0 : 2) : 0)
-  const segundosAnuncio1 = total(anuncios1)
   const participar = () => {
     liberarVideos() // precisa ser no próprio toque, antes de qualquer espera
-    const agora = agoraServidor().getTime()
-    const fim = fimDaEntrada(rodada)
-    const base = fim && fim.getTime() > agora ? fim.getTime() : agora
-    setAbrePergunta(new Date(base + segundosAnuncio1 * 1000))
     setEtapa('anuncio1')
     entrada.current = supabase.rpc('entrar_na_rodada', { p_rodada: rodada.id }).then(async ({ error }) => {
       if (error?.message.includes('ja_respondida')) {
@@ -141,13 +133,13 @@ export default function Rodada({ aoSair }) {
         <Anuncio
           key="a1"
           ativo={etapa === 'anuncio1'}
-          ate={abrePergunta}
           espaco="anuncio_pergunta"
           pecas={anuncios1}
           duracao={duracao}
+          curto={!!curto}
           aoTerminar={abrirPergunta}
           titulo="Fique nesta tela"
-          texto="A pergunta abre para todos ao mesmo tempo."
+          texto="A pergunta abre assim que o anúncio terminar."
           cor="marca"
         />
       )}
@@ -178,10 +170,10 @@ export default function Rodada({ aoSair }) {
         <Anuncio
           key="a2"
           ativo={etapa === 'anuncio2'}
-          segundos={total(anuncios2)}
           espaco="anuncio_resultado"
           pecas={anuncios2}
           duracao={duracao}
+          curto={!!curto}
           aoTerminar={() => setEtapa('resultado')}
           titulo="Já vem o resultado!"
           texto="Depois deste anúncio você vê se acertou."
@@ -331,15 +323,13 @@ function BotaoGrande({ className = 'bg-marca-700 text-white', children, ...props
  * com som no toque em "Vou participar" / "Confira sua resposta" — quando chegar a vez deles; a contagem só começa
  * quando `ativo`. Passa para a peça seguinte quando o vídeo acaba (ou, nos banners, quando o tempo dela termina).
  */
-function Anuncio({ ativo, espaco, segundos, ate, pecas, duracao, aoTerminar, titulo, texto, cor }) {
+function Anuncio({ ativo, espaco, pecas, duracao, curto = false, aoTerminar, titulo, texto, cor }) {
   const [atual, setAtual] = useState(0)
-  const [acabaram, setAcabaram] = useState(false) // todas as peças já passaram (com `ate`, aguarda a hora)
+  const [reais, setReais] = useState({}) // duração lida do próprio vídeo, por peça
   const peca = pecas[atual]
   useEffect(() => {
     if (ativo && peca) contarExibicao(peca.id, espaco)
   }, [ativo, peca, espaco])
-  // Com `segundos`: termina no fim da contagem ou quando a última peça acabar, o que vier primeiro.
-  // Com `ate`: termina na hora marcada (relógio do servidor), igual para todos; se as peças acabarem antes, aguarda.
   const terminou = useRef(false)
   const terminar = () => {
     if (terminou.current || !ativo) return
@@ -347,45 +337,54 @@ function Anuncio({ ativo, espaco, segundos, ate, pecas, duracao, aoTerminar, tit
     aoTerminar()
   }
   const proxima = () => {
-    if (!ativo || acabaram) return
+    if (!ativo) return
     if (atual + 1 < pecas.length) setAtual(atual + 1)
-    else if (ate) setAcabaram(true)
     else terminar()
   }
   const proximaRef = useRef(proxima)
   proximaRef.current = proxima
-  // tempo de cada peça, a partir de quando ela começou
-  // vídeo passa para o seguinte quando acaba (o tempo é só uma garantia, com folga); banners, no tempo certo
-  const segundosDaPeca = peca ? duracao(peca) + (peca.tipo === 'video' ? 3 : 0) : 0
+  const terminarRef = useRef(terminar)
+  terminarRef.current = terminar
+  // sem anúncio: segue na hora
   useEffect(() => {
-    if (!ativo || !segundosDaPeca || acabaram) return
+    if (ativo && !pecas.length) terminarRef.current()
+  }, [ativo, pecas.length])
+
+  // Tamanho de cada peça: o do vídeo (lido do arquivo/YouTube ou do cadastro); banners, 15 ou 30 s
+  const tamanho = (i) => (curto ? duracao(pecas[i]) : reais[i] ?? duracao(pecas[i]))
+  // O vídeo passa para o seguinte quando acaba. O tempo é só uma garantia para vídeo que travar,
+  // com folga grande para não cortar quem está com a internet lenta. Banners: no tempo certo.
+  const segundosDaPeca = peca ? tamanho(atual) + (peca.tipo === 'video' && !curto ? 20 : 0) : 0
+  const [inicio, setInicio] = useState(null)
+  useEffect(() => {
+    if (!ativo || !segundosDaPeca) return
+    setInicio(Date.now())
     const t = setTimeout(() => proximaRef.current(), segundosDaPeca * 1000)
     return () => clearTimeout(t)
-  }, [ativo, atual, acabaram, segundosDaPeca])
+  }, [ativo, atual, segundosDaPeca])
+
+  // Contagem só para o ouvinte acompanhar: quanto falta do anúncio (quem decide é o fim do vídeo)
+  const resto = pecas.slice(atual + 1).reduce((t, _, j) => t + tamanho(atual + 1 + j), 0)
+  const totalGeral = pecas.reduce((t, _, j) => t + tamanho(j), 0)
 
   return (
     <div className={ativo ? 'flex min-h-full flex-col animate-fade-up' : 'hidden'} aria-hidden={!ativo}>
-      {ativo &&
-        (ate ? (
-          <ContagemAte ate={ate} aoTerminar={terminar} titulo={titulo} texto={texto} cor={cor} />
-        ) : (
-          <ContagemAnuncio segundos={segundos} aoTerminar={terminar} titulo={titulo} texto={texto} cor={cor} />
-        ))}
+      {ativo && pecas.length > 0 && (
+        <ContagemVideo inicio={inicio} tamanho={tamanho(atual)} resto={resto} total={totalGeral} titulo={titulo} texto={texto} cor={cor} />
+      )}
       <div className="flex flex-1 flex-col justify-center gap-2 py-3">
-        {(acabaram || !pecas.length) && (
-          <div className="rounded-3xl bg-white p-8 text-center ring-2 ring-slate-200">
-            <Loader2 className="mx-auto animate-spin text-marca-600" size={40} />
-            <p className="mt-4 text-2xl font-extrabold text-slate-900">Prepare-se!</p>
-            <p className="mt-1 text-lg text-slate-700">A pergunta já vai abrir.</p>
-            <BannerEspera />
-          </div>
-        )}
         {pecas.map((p, i) => (
-          <div key={`${i}-${p.id}`} className={!acabaram && i === atual ? 'flex flex-col gap-2' : 'hidden'}>
+          <div key={`${i}-${p.id}`} className={i === atual ? 'flex flex-col gap-2' : 'hidden'}>
             <p className="text-center text-sm font-bold uppercase tracking-widest text-slate-500">
               Anúncio{pecas.length > 1 ? ` ${i + 1} de ${pecas.length}` : ''}
             </p>
-            <PecaAnuncio p={p} comSom tocar={ativo && !acabaram && i === atual} aoTerminarVideo={() => i === atual && proximaRef.current()} />
+            <PecaAnuncio
+              p={p}
+              comSom
+              tocar={ativo && i === atual}
+              aoDuracao={(s) => s > 0 && setReais((r) => (r[i] === Math.ceil(s) ? r : { ...r, [i]: Math.ceil(s) }))}
+              aoTerminarVideo={() => i === atual && proximaRef.current()}
+            />
           </div>
         ))}
       </div>
@@ -393,32 +392,22 @@ function Anuncio({ ativo, espaco, segundos, ate, pecas, duracao, aoTerminar, tit
   )
 }
 
-function BannerEspera() {
-  const { patrocinadores } = useDados()
-  return (
-    <BannerPatrocinadores patrocinadores={patrocinadores} espaco="banner_espera" className="mt-6 aspect-video w-full rounded-2xl text-left shadow-md" />
-  )
-}
-
-/** Contagem até um instante (relógio do servidor), para todos os celulares virarem juntos. */
-function ContagemAte({ ate, aoTerminar, titulo, texto, cor }) {
-  const [agora, setAgora] = useState(agoraServidor)
-  const total = useRef(Math.max(1, ate - agoraServidor()))
+/** Quanto falta do anúncio (todas as peças). Fica em 1 até o vídeo terminar de verdade. */
+function ContagemVideo({ inicio, tamanho, resto, total, titulo, texto, cor }) {
+  const [agora, setAgora] = useState(Date.now)
   useEffect(() => {
-    const t = setInterval(() => setAgora(agoraServidor()), 200)
+    const t = setInterval(() => setAgora(Date.now()), 250)
     return () => clearInterval(t)
   }, [])
-  const falta = ate - agora
-  useEffect(() => {
-    if (falta <= 0) aoTerminar()
-  }, [falta, aoTerminar])
-  const fracao = Math.max(0, falta) / total.current
+  const passou = inicio ? (agora - inicio) / 1000 : 0
+  const falta = Math.max(0, tamanho - passou) + resto
+  const fracao = total > 0 ? Math.min(1, Math.max(0, 1 - falta / total)) : 0
   const aviso = cor === 'emerald' ? 'bg-emerald-600' : 'bg-marca-600'
   return (
     <div className={`rounded-3xl p-4 text-white ${aviso}`}>
       <div className="flex items-center gap-4">
         <div className="grid h-20 w-20 shrink-0 place-items-center rounded-full bg-white text-4xl font-extrabold tabular-nums text-slate-900">
-          {Math.max(0, Math.ceil(falta / 1000))}
+          {Math.max(1, Math.ceil(falta))}
         </div>
         <div>
           <p className="text-2xl font-extrabold leading-tight">{titulo}</p>
@@ -426,31 +415,9 @@ function ContagemAte({ ate, aoTerminar, titulo, texto, cor }) {
         </div>
       </div>
       <div className="mt-3 h-2.5 overflow-hidden rounded-full bg-white/25">
-        <div className="h-full rounded-full bg-white transition-[width] duration-200 ease-linear" style={{ width: `${(1 - fracao) * 100}%` }} />
+        <div className="h-full rounded-full bg-white transition-[width] duration-200 ease-linear" style={{ width: `${fracao * 100}%` }} />
       </div>
     </div>
-  )
-}
-
-function ContagemAnuncio({ segundos, aoTerminar, titulo, texto, cor }) {
-  const { segundos: s, fracao, oculto } = useContagem(segundos, aoTerminar, { pausarQuandoOculto: true })
-  const aviso = cor === 'emerald' ? 'bg-emerald-600' : 'bg-marca-600'
-  return (
-    <>
-      <div className={`rounded-3xl p-4 text-white ${aviso}`}>
-        <div className="flex items-center gap-4">
-          <div className="grid h-20 w-20 shrink-0 place-items-center rounded-full bg-white text-4xl font-extrabold tabular-nums text-slate-900">{s}</div>
-          <div>
-            <p className="text-2xl font-extrabold leading-tight">{titulo}</p>
-            <p className="mt-1 text-lg leading-snug">{texto}</p>
-          </div>
-        </div>
-        <div className="mt-3 h-2.5 overflow-hidden rounded-full bg-white/25">
-          <div className="h-full rounded-full bg-white transition-[width] duration-100 ease-linear" style={{ width: `${(1 - fracao) * 100}%` }} />
-        </div>
-      </div>
-      {oculto && <p className="mt-3 rounded-xl bg-ouro-100 p-3 text-center text-lg font-bold text-ouro-900">Contagem parada. Volte para esta tela.</p>}
-    </>
   )
 }
 
