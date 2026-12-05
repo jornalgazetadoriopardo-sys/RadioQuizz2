@@ -11,7 +11,7 @@ Projeto: `sxhwkkplxaotpxtgbzqe` — painel em https://supabase.com/dashboard/pro
 
 ### Atualizações do banco
 **Jeito mais fácil:** rode o arquivo [`supabase/ATUALIZAR-BANCO.sql`](supabase/ATUALIZAR-BANCO.sql), que junta
-todas as atualizações de 005 a 021 e pode ser rodado mais de uma vez. No fim ele mostra uma tabela com OK em cada parte.
+todas as atualizações de 005 a 022 e pode ser rodado mais de uma vez. No fim ele mostra uma tabela com OK em cada parte.
 Pelo celular, abra o link "raw" do arquivo no GitHub, selecione tudo, copie e cole no SQL Editor.
 
 Ou rode cada arquivo novo, na ordem do número:
@@ -54,6 +54,8 @@ Quando o projeto ganhar um arquivo novo em `supabase/migrations/`, rode só esse
   dois anúncios de 15 s (tocam em sequência) ou um de 30 s (ocupa a posição inteira).
 - `021_varios_videos.sql` — vários vídeos por anunciante (sorteado ou escolhido na grade) e vídeo tocando inteiro,
   no tamanho em que foi enviado.
+- `022_um_horario_por_rodada.sql` — não deixa agendar duas perguntas no mesmo dia e horário (mesmo horário da grade
+  ou horários que se cruzam). Mostra no fim as que já estavam duplicadas.
 
 ## 2. Ligar as formas de login
 O ouvinte entra com **Google** ou com **e-mail e código**, e na primeira vez completa o cadastro (nome, CPF e

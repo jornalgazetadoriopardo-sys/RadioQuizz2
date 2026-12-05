@@ -680,6 +680,31 @@ function validarRodada(r) {
   return validarAgenda(r)
 }
 
+// Horário da grade (9h, 9h30…) em que a pergunta cai: 10:42 → 10:30. Fora das 9h–18h29: nenhum.
+function horarioDaGrade(h) {
+  const [hh, mm] = (h ?? '').split(':').map(Number)
+  const min = hh * 60 + mm
+  if (!(min >= 540 && min < 1110)) return null
+  return min - (min % 30)
+}
+
+/** Outra pergunta já no mesmo dia e horário da grade, ou com horários que se cruzam? (o banco confere de novo) */
+function horarioOcupado(r, lista = []) {
+  if (!r.data || !HORA.test(r.horario ?? '')) return ''
+  const seg = (h) => segundosEntre('00:00:00', comSegundos(h))
+  const ini = seg(r.horario)
+  const fim = r.horario_fim ? seg(r.horario_fim) : ini + 1
+  const outra = lista.find((o) => {
+    if (o.id === r.id || o.data !== r.data || !o.horario) return false
+    const g = horarioDaGrade(o.horario)
+    if (g !== null && g === horarioDaGrade(r.horario)) return true
+    const oIni = seg(o.horario)
+    const oFim = o.horario_fim ? seg(o.horario_fim) : oIni + 1
+    return oIni < fim && ini < oFim
+  })
+  return outra ? `Horário ocupado: já existe a pergunta das ${horaFalada(comSegundos(outra.horario))} neste dia (às ${fmtHorario(outra.horario)}). Escolha outro horário.` : ''
+}
+
 function validarAgenda(r) {
   if (!HORA.test(r.horario ?? '')) return 'Informe o horário.'
   if (r.horario_fim && !HORA.test(r.horario_fim)) return 'Horário de encerramento inválido.'
@@ -817,8 +842,8 @@ function Rodadas() {
         correta: 0,
         explicacao: '',
       })}
-      validar={(r) => validarRodada(r) === ''}
-      problema={validarRodada}
+      validar={(r) => !validarRodada(r) && !horarioOcupado(r, lista)}
+      problema={(r) => horarioOcupado(r, lista) || validarRodada(r)}
       textoNovo="Nova pergunta"
       nomeItem="esta pergunta"
       agrupar={(r) => (r.data ? nomeDoDia(r.data) : 'Sem data')}
