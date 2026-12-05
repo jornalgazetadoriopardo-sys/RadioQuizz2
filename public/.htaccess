@@ -1,0 +1,15 @@
+# Quiz Premiado — servidor Apache
+# Endereços desconhecidos abrem o app
+FallbackResource /index.html
+# index.html e o service worker sempre atualizados; os arquivos de /assets podem ficar guardados
+<IfModule mod_headers.c>
+  <FilesMatch "^(index\.html|sw\.js|manifest\.webmanifest)$">
+    Header set Cache-Control "no-cache"
+  </FilesMatch>
+  <If "%{REQUEST_URI} =~ m#^/assets/#">
+    Header set Cache-Control "public, max-age=31536000, immutable"
+  </If>
+</IfModule>
+AddType video/webm .webm
+AddType image/webp .webp
+AddType application/manifest+json .webmanifest
