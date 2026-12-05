@@ -32,6 +32,8 @@ const MENSAGENS = {
 export function mensagemDeErro(erro) {
   if (!erro) return ''
   const texto = erro.message ?? String(erro)
+  // pergunta no mesmo horário de outra (o banco diz qual)
+  if (texto.includes('horario_ocupado:')) return `Horário ocupado:${texto.split('horario_ocupado:')[1]}. Escolha outro horário.`
   const chave = Object.keys(MENSAGENS).find((k) => texto.includes(k))
   if (chave) return MENSAGENS[chave]
   if (/fetch|network/i.test(texto)) return 'Sem conexão com o servidor. Verifique sua internet.'

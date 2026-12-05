@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { ArrowRightLeft, CalendarDays, Clapperboard, ChevronLeft, ChevronRight, Download, FileText, Loader2, Lock, Printer, Search, Sparkles, X } from 'lucide-react'
+import { ArrowRightLeft, CalendarDays, Clapperboard, ChevronLeft, ChevronRight, Maximize2, Minimize2, Download, FileText, Loader2, Lock, Printer, Search, Sparkles, X } from 'lucide-react'
 import { mensagemDeErro, supabase } from '../supabase.js'
 import { hojeSP } from '../store.jsx'
 import { Card, Vazio } from '../ui.jsx'
@@ -89,30 +89,104 @@ export default function Grade() {
 
 /* ---------- grade do mês ---------- */
 
+const somarDias = (d, n) => {
+  const x = new Date(`${d}T12:00:00Z`)
+  x.setUTCDate(x.getUTCDate() + n)
+  return x.toISOString().slice(0, 10)
+}
+// semana de segunda a domingo
+const inicioDaSemana = (d) => somarDias(d, -((diaDaSemana(d) + 6) % 7))
+const VISOES = [
+  { id: 'mes', nome: 'Mês' },
+  { id: 'semana', nome: 'Semana' },
+  { id: 'dia', nome: 'Dia' },
+]
+
+/** Dias mostrados e título de cada visão. */
+function periodo(visao, ref) {
+  if (visao === 'dia') return { dias: [ref], titulo: `${SEMANA_LONGA[diaDaSemana(ref)]}, ${fmtData(ref)}` }
+  if (visao === 'semana') {
+    const ini = inicioDaSemana(ref)
+    const dias = Array.from({ length: 7 }, (_, i) => somarDias(ini, i))
+    return { dias, titulo: `${fmtData(dias[0]).slice(0, 5)} a ${fmtData(dias[6])}` }
+  }
+  const mes = ref.slice(0, 7)
+  const [a, m] = mes.split('-').map(Number)
+  return { dias: diasDoMes(mes), titulo: `${MESES[m - 1]} ${a}` }
+}
+
 function GradeMes({ patrocinadores }) {
-  const [mes, setMes] = useState(() => hojeSP().slice(0, 7))
+  const [visao, setVisao] = useState(() => {
+    try {
+      return localStorage.getItem('grade-visao') || 'mes'
+    } catch {
+      return 'mes'
+    }
+  })
+  const [ref, setRef] = useState(hojeSP)
+  const [cheia, setCheia] = useState(false)
   const [itens, setItens] = useState(null)
   const [erro, setErro] = useState('')
   const [editando, setEditando] = useState(null) // { data, horario, posicao, parte, item, outro }
   const [programando, setProgramando] = useState(false)
   const [resultado, setResultado] = useState(null)
-  const dias = diasDoMes(mes)
+  const quadro = useRef(null)
+  const { dias, titulo } = periodo(visao, ref)
+  const de = dias[0]
+  const ate = ultimo(dias)
   const porId = useMemo(() => Object.fromEntries(patrocinadores.map((p) => [p.id, p])), [patrocinadores])
+
+  const mudarVisao = (v) => {
+    setVisao(v)
+    try {
+      localStorage.setItem('grade-visao', v)
+    } catch {
+      /* sem armazenamento: só não lembra a escolha */
+    }
+  }
+  const andar = (n) => {
+    if (visao === 'dia') setRef(somarDias(ref, n))
+    else if (visao === 'semana') setRef(somarDias(ref, 7 * n))
+    else setRef(`${somarMes(ref.slice(0, 7), n)}-01`)
+  }
 
   const carregar = useCallback(async () => {
     const { data, error } = await supabase
       .from('grade_insercoes')
       .select('id, data, horario, posicao, parte, patrocinador_id, origem, veiculada_em, video_id, video_veiculado')
-      .gte('data', `${mes}-01`)
-      .lte('data', ultimo(diasDoMes(mes)))
+      .gte('data', de)
+      .lte('data', ate)
     if (error) return setErro(mensagemDeErro(error))
     setErro('')
     setItens(data)
-  }, [mes])
+  }, [de, ate])
   useEffect(() => {
     setItens(null)
     carregar()
   }, [carregar])
+
+  // abre já mostrando o dia de hoje (e o horário atual) no quadro
+  const irParaHoje = useCallback(() => {
+    const caixa = quadro.current
+    if (!caixa) return
+    const col = caixa.querySelector('[data-hoje]')
+    if (col) caixa.scrollLeft = Math.max(0, col.offsetLeft - 110)
+    const linha = caixa.querySelector(`[data-horario="${HORARIOS_GRADE.find((h) => !passou(hojeSP(), h)) ?? ''}"]`)
+    if (linha && visao !== 'mes') caixa.scrollTop = Math.max(0, linha.offsetTop - 60)
+  }, [visao])
+  useEffect(() => {
+    if (itens) irParaHoje()
+  }, [itens, irParaHoje, cheia])
+
+  // Esc sai da tela cheia
+  useEffect(() => {
+    if (!cheia) return
+    const tecla = (e) => e.key === 'Escape' && !editando && setCheia(false)
+    window.addEventListener('keydown', tecla)
+    return () => window.removeEventListener('keydown', tecla)
+  }, [cheia, editando])
+
+  const rolar = (dx) => quadro.current?.scrollBy({ left: dx * quadro.current.clientWidth * 0.8, behavior: 'smooth' })
 
   const celula = useMemo(() => {
     const m = new Map()
@@ -123,7 +197,7 @@ function GradeMes({ patrocinadores }) {
   const programar = async () => {
     setProgramando(true)
     setResultado(null)
-    const { data, error } = await supabase.rpc('programar_grade', { p_de: `${mes}-01`, p_ate: ultimo(dias) })
+    const { data, error } = await supabase.rpc('programar_grade', { p_de: de, p_ate: ate })
     setProgramando(false)
     if (error) return setErro(mensagemDeErro(error))
     setResultado(data)
@@ -131,33 +205,187 @@ function GradeMes({ patrocinadores }) {
   }
 
   const usados = [...new Set((itens ?? []).map((i) => i.patrocinador_id))].map((id) => porId[id]).filter(Boolean)
-  const [ano, m] = mes.split('-').map(Number)
+  // tamanho dos quadradinhos conforme a visão: no mês, compactos; na semana e no dia, com o nome inteiro e o vídeo
+  const grande = visao !== 'mes'
+  const largura = visao === 'dia' ? 'w-full min-w-[220px]' : visao === 'semana' ? 'w-full min-w-[150px]' : 'w-[76px]'
 
-  return (
-    <div className="space-y-5">
-      <Card className="flex flex-wrap items-center gap-3 p-4">
-        <div className="flex items-center gap-2">
-          <Botao variante="secundario" className="px-3 py-3" onClick={() => setMes(somarMes(mes, -1))} title="Mês anterior">
-            <ChevronLeft size={20} />
-          </Botao>
-          <p className="min-w-48 text-center font-display text-2xl text-marca-800">
-            {MESES[m - 1]} {ano}
-          </p>
-          <Botao variante="secundario" className="px-3 py-3" onClick={() => setMes(somarMes(mes, 1))} title="Próximo mês">
-            <ChevronRight size={20} />
-          </Botao>
-        </div>
-        <Botao className="ml-auto" onClick={programar} disabled={programando}>
-          {programando ? <Loader2 size={18} className="animate-spin" /> : <Sparkles size={18} />} Programar vagas do mês
+  const botaoInsercao = (d, h, pos, partes, item, parte, alto) => {
+    const p = item && porId[item.patrocinador_id]
+    const outro = partes[parte === 1 ? 1 : 0]
+    const antigo = passou(d, h)
+    const video = item?.video_veiculado || item?.video_id
+    return (
+      <button
+        key={parte}
+        type="button"
+        title={`${fmtData(d)} ${h} · ${pos.nome}${alto ? '' : ` · ${parte}ª parte`}${p ? ` · ${p.nome} (${segundosDe(p)} s)` : ' · vago'}${item?.origem === 'fixo' ? ' (fixo)' : ''}${video ? ` · vídeo: ${nomeVideo(p, video)}` : ''}`}
+        onClick={() => setEditando({ data: d, horario: h, posicao: pos.id, parte: item?.parte ?? parte, item, outro: outro && outro !== item ? outro : null })}
+        className={`flex ${largura} items-center gap-1 truncate rounded px-1.5 text-left font-semibold transition ${grande ? 'text-sm' : 'text-[11px]'} ${
+          alto ? (grande ? 'h-[60px]' : 'h-[42px]') : grande ? 'h-7' : 'h-5'
+        } ${p ? `${corDe(p.id)} text-white hover:brightness-110` : 'border border-dashed border-slate-200 text-slate-300 hover:border-marca-300 hover:text-marca-400'} ${
+          antigo ? 'opacity-50' : ''
+        } ${p && (!p.ativo || (p.fim && p.fim < d)) ? 'line-through' : ''}`}
+      >
+        {item?.origem === 'fixo' && <Lock size={grande ? 13 : 10} className="shrink-0" />}
+        {item?.video_id && <Clapperboard size={grande ? 13 : 10} className="shrink-0" />}
+        <span className="min-w-0 truncate">
+          {p ? p.nome : grande ? `${pos.curto} · ${parte}ª parte` : `${pos.curto} ${parte}`}
+          {grande && p && video && <span className="block truncate text-xs font-normal opacity-90">{nomeVideo(p, video)}</span>}
+        </span>
+        {alto && <span className={`ml-auto shrink-0 rounded bg-white/25 px-1 ${grande ? 'text-xs' : 'text-[9px]'}`}>30s</span>}
+      </button>
+    )
+  }
+  const posicaoNaCelula = (d, h, pos) => {
+    const partes = PARTES.map((n) => celula.get(`${d} ${h} ${pos.id} ${n}`))
+    // anúncio de 30 s ocupa a posição inteira: um botão só, da altura das duas partes
+    const inteiro = partes.find((it) => it && segundosDe(porId[it.patrocinador_id]) === 30)
+    return inteiro ? botaoInsercao(d, h, pos, partes, inteiro, inteiro.parte ?? 1, true) : PARTES.map((n, k) => botaoInsercao(d, h, pos, partes, partes[k], n, false))
+  }
+
+  const barra = (
+    <Card className="flex flex-wrap items-center gap-3 p-4">
+      <div className="flex rounded-2xl bg-slate-100 p-1">
+        {VISOES.map((v) => (
+          <button
+            key={v.id}
+            type="button"
+            onClick={() => mudarVisao(v.id)}
+            className={`rounded-xl px-4 py-2 text-base font-semibold transition ${visao === v.id ? 'bg-white text-marca-800 shadow' : 'text-slate-600 hover:text-slate-900'}`}
+          >
+            {v.nome}
+          </button>
+        ))}
+      </div>
+      <div className="flex items-center gap-2">
+        <Botao variante="secundario" className="px-3 py-3" onClick={() => andar(-1)} title="Anterior">
+          <ChevronLeft size={20} />
         </Botao>
-      </Card>
+        <p className="min-w-56 text-center font-display text-xl text-marca-800">{titulo}</p>
+        <Botao variante="secundario" className="px-3 py-3" onClick={() => andar(1)} title="Próximo">
+          <ChevronRight size={20} />
+        </Botao>
+        <Botao
+          variante="secundario"
+          className="px-4 py-3"
+          onClick={() => {
+            if (ref === hojeSP() || dias.includes(hojeSP())) irParaHoje()
+            setRef(hojeSP())
+          }}
+        >
+          Hoje
+        </Botao>
+      </div>
+      <div className="ml-auto flex flex-wrap items-center gap-2">
+        <Botao variante="secundario" className="px-4 py-3" onClick={() => setCheia(!cheia)} title={cheia ? 'Sair da tela cheia (Esc)' : 'Ver a grade na tela inteira'}>
+          {cheia ? <Minimize2 size={18} /> : <Maximize2 size={18} />} {cheia ? 'Sair da tela cheia' : 'Grade em tela cheia'}
+        </Botao>
+        <Botao onClick={programar} disabled={programando}>
+          {programando ? <Loader2 size={18} className="animate-spin" /> : <Sparkles size={18} />} Programar vagas {visao === 'dia' ? 'do dia' : visao === 'semana' ? 'da semana' : 'do mês'}
+        </Botao>
+      </div>
+    </Card>
+  )
 
-      <p className="text-sm leading-relaxed text-slate-600">
-        Cada horário tem duas posições: <b>antes</b> e <b>depois</b> de responder. Cada posição tem 30 segundos: dois anúncios de 15 s, que tocam um depois
-        do outro, ou um de 30 s, que ocupa a posição inteira. Clique numa inserção para trocar o anunciante, mover para outro dia ou horário, ou deixar vaga. As <Lock size={13} className="inline" /> fixas seguem o cadastro do anunciante e não mudam por aqui. "Programar vagas"
-        só preenche posições vazias: nada do que já está na grade muda sozinho.
-      </p>
+  const tabela = !itens ? (
+    <Carregando />
+  ) : (
+    <Card className={`relative overflow-hidden ${cheia ? 'flex min-h-0 flex-1 flex-col' : ''}`}>
+      {/* rolagem lateral também por botões, sempre à vista, e a barra de rolagem fica na borda de baixo do quadro (visível sem descer a página) */}
+      {dias.length > 7 && (
+        <>
+          <button type="button" onClick={() => rolar(-1)} title="Rolar para os dias anteriores" className="absolute left-[92px] top-1/2 z-30 grid h-14 w-10 -translate-y-1/2 place-items-center rounded-r-2xl bg-marca-700/85 text-white shadow-lg hover:bg-marca-700">
+            <ChevronLeft size={24} />
+          </button>
+          <button type="button" onClick={() => rolar(1)} title="Rolar para os próximos dias" className="absolute right-0 top-1/2 z-30 grid h-14 w-10 -translate-y-1/2 place-items-center rounded-l-2xl bg-marca-700/85 text-white shadow-lg hover:bg-marca-700">
+            <ChevronRight size={24} />
+          </button>
+        </>
+      )}
+      <div ref={quadro} className={`grade-rolagem overflow-auto ${cheia ? 'min-h-0 flex-1' : 'max-h-[calc(100vh-240px)] min-h-[420px]'}`}>
+        <table className={`border-separate border-spacing-0 text-xs ${grande ? 'w-full' : ''}`}>
+          <thead>
+            <tr>
+              <th rowSpan={visao === 'dia' ? 2 : 1} className="sticky left-0 top-0 z-20 w-[88px] min-w-[88px] border-b border-r border-slate-200 bg-slate-50 px-3 py-2 text-left text-sm font-bold text-slate-600">
+                Horário
+              </th>
+              {dias.map((d) => {
+                const hoje = d === hojeSP()
+                const fds = [0, 6].includes(diaDaSemana(d))
+                return (
+                  <th
+                    key={d}
+                    colSpan={visao === 'dia' ? 2 : 1}
+                    data-hoje={hoje ? '' : undefined}
+                    className={`sticky top-0 z-10 border-b border-slate-200 px-1 py-2 text-center ${hoje ? 'bg-marca-700 text-white' : fds ? 'bg-slate-100 text-slate-600' : 'bg-slate-50 text-slate-600'}`}
+                  >
+                    {visao === 'mes' ? (
+                      <>
+                        <span className="block text-base font-bold leading-none">{Number(d.slice(8))}</span>
+                        <span className="block text-[10px] uppercase">{SEMANA[diaDaSemana(d)]}</span>
+                      </>
+                    ) : (
+                      <span className="text-base font-bold">
+                        {SEMANA_LONGA[diaDaSemana(d)]} {fmtData(d).slice(0, 5)}
+                      </span>
+                    )}
+                  </th>
+                )
+              })}
+            </tr>
+            {visao === 'dia' && (
+              <tr>
+                {POSICOES.map((pos) => (
+                  <th key={pos.id} className="sticky top-[41px] z-10 border-b border-slate-200 bg-slate-50 px-2 py-1.5 text-center text-sm font-semibold text-slate-600">
+                    {pos.nome}
+                  </th>
+                ))}
+              </tr>
+            )}
+          </thead>
+          <tbody>
+            {HORARIOS_GRADE.map((h) => (
+              <tr key={h} data-horario={h}>
+                <td className="sticky left-0 z-10 min-w-[88px] border-b border-r border-slate-200 bg-white px-3 py-1 text-sm font-bold text-marca-800">{h.replace(':', 'h')}</td>
+                {dias.map((d) =>
+                  visao === 'dia' ? (
+                    POSICOES.map((pos) => (
+                      <td key={`${d}${pos.id}`} className={`border-b border-r border-slate-100 p-1 align-top ${passou(d, h) ? 'bg-slate-50' : ''}`}>
+                        <div className="flex flex-col gap-1">{posicaoNaCelula(d, h, pos)}</div>
+                      </td>
+                    ))
+                  ) : (
+                    <td key={d} className={`border-b border-r border-slate-100 p-0.5 align-top ${passou(d, h) ? 'bg-slate-50' : ''}`}>
+                      {POSICOES.map((pos) => (
+                        <div key={pos.id} className={`flex flex-col gap-0.5 ${pos.id === 'antes' ? 'mb-1 border-b border-slate-100 pb-1' : ''}`}>
+                          {grande && <span className="px-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-400">{pos.curto}</span>}
+                          {posicaoNaCelula(d, h, pos)}
+                        </div>
+                      ))}
+                    </td>
+                  ),
+                )}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </Card>
+  )
 
+  const legenda = usados.length > 0 && (
+    <div className="flex flex-wrap gap-2">
+      {usados.map((p) => (
+        <span key={p.id} className="flex items-center gap-2 rounded-full bg-white px-3 py-1.5 text-sm ring-1 ring-slate-200">
+          <span className={`h-3 w-3 rounded-full ${corDe(p.id)}`} /> {p.nome}
+          {!p.ativo && <span className="text-xs text-slate-400">(pausado — não vai ao ar)</span>}
+        </span>
+      ))}
+    </div>
+  )
+
+  const avisos = (
+    <>
       {resultado && (
         <Card className="p-4 text-sm">
           <p className="font-semibold text-emerald-700">{resultado.inseridas} inserção(ões) novas programadas.</p>
@@ -177,87 +405,42 @@ function GradeMes({ patrocinadores }) {
         </Card>
       )}
       {erro && <p className="text-sm font-semibold text-red-600">{erro}</p>}
+    </>
+  )
 
-      {!itens ? (
-        <Carregando />
-      ) : (
-        <Card className="overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="border-separate border-spacing-0 text-xs">
-              <thead>
-                <tr>
-                  <th className="sticky left-0 top-0 z-20 border-b border-r border-slate-200 bg-slate-50 px-3 py-2 text-left text-sm font-bold text-slate-600">Horário</th>
-                  {dias.map((d) => {
-                    const hoje = d === hojeSP()
-                    const fds = [0, 6].includes(diaDaSemana(d))
-                    return (
-                      <th key={d} className={`border-b border-slate-200 px-1 py-2 text-center ${hoje ? 'bg-marca-700 text-white' : fds ? 'bg-slate-100 text-slate-600' : 'bg-slate-50 text-slate-600'}`}>
-                        <span className="block text-base font-bold leading-none">{Number(d.slice(8))}</span>
-                        <span className="block text-[10px] uppercase">{SEMANA[diaDaSemana(d)]}</span>
-                      </th>
-                    )
-                  })}
-                </tr>
-              </thead>
-              <tbody>
-                {HORARIOS_GRADE.map((h) => (
-                  <tr key={h}>
-                    <td className="sticky left-0 z-10 border-b border-r border-slate-200 bg-white px-3 py-1 text-sm font-bold text-marca-800">{h.replace(':', 'h')}</td>
-                    {dias.map((d) => (
-                      <td key={d} className={`border-b border-r border-slate-100 p-0.5 align-top ${passou(d, h) ? 'bg-slate-50' : ''}`}>
-                        {POSICOES.map((pos) => {
-                          const partes = PARTES.map((n) => celula.get(`${d} ${h} ${pos.id} ${n}`))
-                          const antigo = passou(d, h)
-                          // anúncio de 30 s ocupa a posição inteira: um botão só, da altura das duas partes
-                          const inteiro = partes.find((it) => it && segundosDe(porId[it.patrocinador_id]) === 30)
-                          const botao = (item, parte, alto) => {
-                            const p = item && porId[item.patrocinador_id]
-                            const outro = partes[parte === 1 ? 1 : 0]
-                            return (
-                              <button
-                                key={parte}
-                                type="button"
-                                title={`${fmtData(d)} ${h} · ${pos.nome}${alto ? '' : ` · ${parte}ª parte`}${p ? ` · ${p.nome} (${segundosDe(p)} s)` : ' · vago'}${item?.origem === 'fixo' ? ' (fixo)' : ''}${item?.video_id ? ` · vídeo: ${nomeVideo(p, item.video_id)}` : ''}`}
-                                onClick={() => setEditando({ data: d, horario: h, posicao: pos.id, parte: item?.parte ?? parte, item, outro: outro && outro !== item ? outro : null })}
-                                className={`flex w-[76px] items-center gap-0.5 truncate rounded px-1 text-left text-[11px] font-semibold transition ${alto ? 'h-[42px]' : 'h-5'} ${
-                                  p ? `${corDe(p.id)} text-white hover:brightness-110` : 'border border-dashed border-slate-200 text-slate-300 hover:border-marca-300 hover:text-marca-400'
-                                } ${antigo ? 'opacity-50' : ''} ${p && (!p.ativo || (p.fim && p.fim < d)) ? 'line-through' : ''}`}
-                              >
-                                {item?.origem === 'fixo' && <Lock size={10} className="shrink-0" />}
-                                {item?.video_id && <Clapperboard size={10} className="shrink-0" />}
-                                <span className="truncate">{p ? p.nome : `${pos.curto} ${parte}`}</span>
-                                {alto && <span className="ml-auto shrink-0 rounded bg-white/25 px-0.5 text-[9px]">30s</span>}
-                              </button>
-                            )
-                          }
-                          return (
-                            <div key={pos.id} className={`flex flex-col gap-0.5 ${pos.id === 'antes' ? 'mb-1 border-b border-slate-100 pb-1' : ''}`}>
-                              {inteiro ? botao(inteiro, inteiro.parte ?? 1, true) : PARTES.map((n, k) => botao(partes[k], n, false))}
-                            </div>
-                          )
-                        })}
-                      </td>
-                    ))}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </Card>
-      )}
+  const edicao = editando && <EditarInsercao alvo={editando} patrocinadores={patrocinadores} fechar={() => setEditando(null)} aoSalvar={carregar} />
 
-      {usados.length > 0 && (
-        <div className="flex flex-wrap gap-2">
-          {usados.map((p) => (
-            <span key={p.id} className="flex items-center gap-2 rounded-full bg-white px-3 py-1.5 text-sm ring-1 ring-slate-200">
-              <span className={`h-3 w-3 rounded-full ${corDe(p.id)}`} /> {p.nome}
-              {!p.ativo && <span className="text-xs text-slate-400">(pausado — não vai ao ar)</span>}
-            </span>
-          ))}
-        </div>
-      )}
+  // Tela cheia: a grade ocupa a janela inteira (fica na raiz da página, por cima do painel)
+  if (cheia)
+    return (
+      <>
+        {createPortal(
+          <div className="fixed inset-0 z-40 flex flex-col gap-3 bg-slate-100 p-3 sm:p-4">
+            {barra}
+            {avisos}
+            {tabela}
+            {legenda}
+          </div>,
+          document.body,
+        )}
+        {edicao}
+      </>
+    )
 
-      {editando && <EditarInsercao alvo={editando} patrocinadores={patrocinadores} fechar={() => setEditando(null)} aoSalvar={carregar} />}
+  return (
+    <div className="space-y-5">
+      {barra}
+      <p className="text-sm leading-relaxed text-slate-600">
+        Cada horário tem duas posições: <b>antes</b> e <b>depois</b> de responder. Cada posição tem 30 segundos: dois anúncios de 15 s, que tocam um depois
+        do outro, ou um de 30 s, que ocupa a posição inteira. Clique numa inserção para trocar o anunciante, mover para outro dia ou horário, ou deixar vaga. As{' '}
+        <Lock size={13} className="inline" /> fixas seguem o cadastro do anunciante e não mudam por aqui. "Programar vagas" só preenche posições vazias: nada do
+        que já está na grade muda sozinho. Para andar pelos dias, use as setas azuis nas laterais do quadro, a barra de rolagem logo abaixo dele ou o botão{' '}
+        <b>Grade em tela cheia</b>.
+      </p>
+      {avisos}
+      {tabela}
+      {legenda}
+      {edicao}
     </div>
   )
 }
