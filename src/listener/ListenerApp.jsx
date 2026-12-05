@@ -4,7 +4,7 @@ import { RADIO } from '../config.js'
 import { Carregando, LinkAdmin, TelaCadastro, TelaLogin, TelaNome, useAuth } from '../auth.jsx'
 import { fmt, fmtHorario, hojeSP, nomeRodada, useDados, useRanking } from '../store.jsx'
 import { mensagemDeErro, supabase } from '../supabase.js'
-import { Avatar } from '../ui.jsx'
+import { Avatar, LogoQuiz } from '../ui.jsx'
 import { fmtFalta, fmtHora, instanteRodada, useRelogio } from '../relogio.js'
 import { usePush } from '../push.js'
 import Rodada from './Rodada.jsx'
@@ -84,6 +84,7 @@ function Inicio({ irPara, eu }) {
 
   return (
     <div className="space-y-4">
+      <LogoQuiz animado className="mx-auto -my-2 w-56" />
       <RelogioOuvinte />
       {/* Saudação e pontos */}
       <div className="flex items-center gap-3 px-1 pt-1">

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Car, Coffee, Fuel, GraduationCap, Hammer, HeartPulse, Pill, Shirt, ShoppingCart, Store, Tv, Utensils } from 'lucide-react'
 
 const ICONES = { ShoppingCart, Fuel, Tv, HeartPulse, Store, Car, Utensils, Shirt, Hammer, GraduationCap, Pill, Coffee }
@@ -115,4 +115,48 @@ export function Vazio({ icone: I, titulo, texto, children, className = '' }) {
       {children && <div className="mt-5">{children}</div>}
     </div>
   )
+}
+
+// Como mostrar o logotipo animado neste aparelho:
+// - Chrome/Android: vídeo com fundo transparente (leve);
+// - iPhone e outros: imagem animada (WebP);
+// - quem pediu menos movimento ou economia de dados: o logotipo parado.
+function modoLogoAnimado() {
+  try {
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches || navigator.connection?.saveData) return 'parado'
+    const apple = /iPhone|iPad|iPod|Macintosh/.test(navigator.userAgent)
+    const video = document.createElement('video')
+    if (window.chrome && !apple && video.canPlayType('video/webm; codecs="vp9"')) return 'video'
+    return 'webp'
+  } catch {
+    return 'parado'
+  }
+}
+
+/**
+ * Logotipo do Quiz Premiado.
+ * animado: o logotipo em 3D se mexendo (tela de entrada e início); sem animado: o logotipo plano, para as barras.
+ * Os dois têm contorno branco e funcionam em fundo claro e escuro.
+ */
+export function LogoQuiz({ animado = false, className = '' }) {
+  const modo = useMemo(() => (animado ? modoLogoAnimado() : null), [animado])
+  const [falhou, setFalhou] = useState(false)
+  if (!animado) return <img src="/logo-quiz-premiado.png" alt="Quiz Premiado" className={className} />
+  const caixa = `aspect-[400/230] ${className}`
+  if (modo === 'video' && !falhou)
+    return (
+      <video
+        src="/logo-quiz-premiado.webm"
+        poster="/logo-quiz-premiado-3d.png"
+        autoPlay
+        muted
+        loop
+        playsInline
+        disablePictureInPicture
+        aria-label="Quiz Premiado"
+        onError={() => setFalhou(true)}
+        className={`pointer-events-none object-contain ${caixa}`}
+      />
+    )
+  return <img src={modo === 'webp' ? '/logo-quiz-premiado-animado.webp' : '/logo-quiz-premiado-3d.png'} alt="Quiz Premiado" className={`object-contain ${caixa}`} />
 }

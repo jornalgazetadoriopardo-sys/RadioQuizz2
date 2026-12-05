@@ -72,7 +72,7 @@ Em **Authentication → URL Configuration**:
 ### Google (uma vez só)
 1. Entre em **console.cloud.google.com** com o Gmail da rádio e crie um projeto (ex.: "Quiz Difusora").
 2. **APIs e serviços → Tela de consentimento OAuth** (ou "Google Auth Platform → Branding"):
-   - Tipo de usuário **Externo**; nome do app **Pergunta da Hora – Difusora**; e-mail de suporte da rádio; logotipo.
+   - Tipo de usuário **Externo**; nome do app **Quiz Premiado – Difusora**; e-mail de suporte da rádio; logotipo.
    - Página inicial: `https://quiz.difusora.fm.br`
    - Política de privacidade: `https://quiz.difusora.fm.br/privacidade.html` (revise e complete o texto desse
      arquivo, em `public/privacidade.html`, com o e-mail e o telefone da rádio).

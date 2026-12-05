@@ -1,6 +1,6 @@
 {
-  "name": "Pergunta da Hora",
-  "short_name": "Pergunta da Hora",
+  "name": "Quiz Premiado",
+  "short_name": "Quiz Premiado",
   "description": "Quiz ao vivo da rádio: responda as perguntas e concorra a prêmios.",
   "lang": "pt-BR",
   "start_url": "/",

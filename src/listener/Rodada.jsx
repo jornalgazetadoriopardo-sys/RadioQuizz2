@@ -4,7 +4,7 @@ import { DURACOES } from '../config.js'
 import { fmt, nomeRodada, useDados } from '../store.jsx'
 import { TextoProxima } from './TextoProxima.jsx'
 import { mensagemDeErro, supabase } from '../supabase.js'
-import { useContagem } from '../ui.jsx'
+import { LogoQuiz, useContagem } from '../ui.jsx'
 import { BannerPatrocinadores, PecaAnuncio, comVideo, liberarVideos, patrocinadoresDoEspaco, sequenciaPonderada } from '../anuncios.jsx'
 import { contarExibicao } from '../exibicoes.js'
 import { agoraServidor, instanteRodada, useRelogio } from '../relogio.js'
@@ -200,7 +200,7 @@ function Moldura({ banner = false, children }) {
     <div className="flex h-full flex-col bg-slate-50">
       <div className="fundo-marca flex shrink-0 items-center justify-between px-4 py-2.5">
         <img src="/logo-difusora-branco.png" alt="Difusora 107,3 FM" className="h-9 w-auto" />
-        <span className="text-sm font-extrabold uppercase tracking-wider text-ouro-300">Pergunta da Hora</span>
+        <LogoQuiz className="h-11 w-auto" />
       </div>
       <div className="no-scrollbar flex-1 overflow-y-auto px-4 pb-6 pt-4">{children}</div>
       {/* banner horizontal (16:9), limitado para não tomar a tela de espera */}
