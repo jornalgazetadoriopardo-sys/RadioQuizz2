@@ -1,8 +1,8 @@
 -- =====================================================================
 -- Pergunta da Hora — ATUALIZAR O BANCO (tudo de uma vez)
--- Junta as atualizações 005 a 023 (agendamento, relógio, notificações, anúncios, segundos,
+-- Junta as atualizações 005 a 024 (agendamento, relógio, notificações, anúncios, segundos,
 -- correção do agendamento, "Vou participar", todos juntos, imagem na pergunta, permissões dos
--- arquivos, cadastro com CPF, patrocínio com rodízio, modalidades, data final dos prêmios, banners horizontais, grade de inserções até 2 anúncios por momento vários vídeos por anunciante, uma pergunta por horário e agendador à prova de falhas). Pode ser rodado mais de uma vez: o que já existe é mantido.
+-- arquivos, cadastro com CPF, patrocínio com rodízio, modalidades, data final dos prêmios, banners horizontais, grade de inserções até 2 anúncios por momento vários vídeos por anunciante, uma pergunta por horário agendador à prova de falhas e pergunta que abre quando o vídeo termina). Pode ser rodado mais de uma vez: o que já existe é mantido.
 -- Como usar: Supabase → SQL Editor → New query → cole TODO este texto → Run.
 -- No fim aparece uma tabela conferindo cada parte.
 -- =====================================================================
@@ -2660,6 +2660,31 @@ select
   'OK: agendador à prova de falhas' as resultado;
 
 -- #####################################################################
+-- 024_prazo_do_video.sql
+-- #####################################################################
+
+-- =====================================================================
+-- Quiz Premiado — a pergunta abre quando o vídeo do anúncio termina
+-- Cada ouvinte recebe a pergunta assim que o anúncio dele acaba (o vídeo inteiro, sem tela de espera).
+-- O prazo para abrir a pergunta depois do fim da entrada fica mais folgado, para quem entrou no último
+-- segundo, com vídeo longo ou internet lenta, não perder a pergunta.
+-- Precisa do 021. Como usar: Supabase → SQL Editor → New query → cole este arquivo → Run.
+-- Pode ser rodado mais de uma vez.
+-- =====================================================================
+
+create or replace function public.prazo_entrada()
+returns interval language sql stable security definer set search_path = public
+as $$
+  select make_interval(secs => greatest(90, coalesce((
+    select max(segundos_anuncio_pergunta) from rodadas
+    where status = 'no_ar' or no_ar_em > now() - interval '30 minutes'), 0) + 60))
+$$;
+
+notify pgrst, 'reload schema';
+
+select 'OK: a pergunta abre quando o vídeo termina' as resultado;
+
+-- #####################################################################
 -- Conferência final
 -- #####################################################################
 select parte, case when ok then 'OK' else 'FALTANDO' end as situacao from (values
@@ -2680,5 +2705,6 @@ select parte, case when ok then 'OK' else 'FALTANDO' end as situacao from (value
   ('Vários vídeos por anunciante (021)', exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'patrocinadores' and column_name = 'videos')),
   ('Uma pergunta por horário (022)', exists (select 1 from pg_trigger where tgname = 'conferir_horario')),
   ('Agendador à prova de falhas (023)', to_regclass('public.agendamento_erros') is not null),
+  ('Pergunta abre quando o vídeo termina (024)', exists (select 1 from pg_proc where proname = 'prazo_entrada' and prosrc like '%greatest(90%')),
   ('Agendador automático (pg_cron)', exists (select 1 from pg_extension where extname = 'pg_cron'))
 ) as t(parte, ok);
