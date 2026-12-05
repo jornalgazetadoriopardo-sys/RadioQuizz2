@@ -428,7 +428,9 @@ function DiagnosticoAgendamento() {
           {d.rodadas.map((r, i) => {
             const abre = r.abre_em && new Date(r.abre_em)
             const fecha = r.fecha_em && new Date(r.fecha_em)
-            const presa = (r.status === 'encerrada' && fecha > agora && abre > agora) || (r.status === 'agendada' && abre <= agora && fecha > agora)
+            const noArEm = r.no_ar_em && new Date(r.no_ar_em)
+            const atrasoFechar = r.status === 'no_ar' && fecha && fecha < agora - 10_000 && !(noArEm >= fecha)
+            const presa = (r.status === 'encerrada' && fecha > agora && abre > agora) || (r.status === 'agendada' && abre < agora - 10_000 && fecha > agora) || atrasoFechar
             return (
               <div key={i} className="flex flex-wrap items-center gap-x-3 gap-y-0.5 py-1.5">
                 <span className="min-w-0 flex-1 truncate font-semibold">{r.titulo}</span>
@@ -436,14 +438,58 @@ function DiagnosticoAgendamento() {
                   {diaMes(r.data)} {fmtHorario(r.horario)} → {fmtHorario(r.horario_fim)}
                 </span>
                 <span className={`font-semibold ${r.status === 'no_ar' ? 'text-marca-600' : 'text-slate-600'}`}>{status[r.status] ?? r.status}</span>
-                {presa && <span className="font-semibold text-ouro-700">⚠ deveria estar {r.status === 'agendada' ? 'no ar' : 'agendada'}</span>}
+                {presa && (
+                  <span className="font-semibold text-ouro-700">
+                    ⚠ deveria estar {atrasoFechar ? 'encerrada' : r.status === 'agendada' ? 'no ar' : 'agendada'}
+                  </span>
+                )}
               </div>
             )
           })}
         </div>
       )}
+      {d?.falhas_agendador?.length > 0 && (
+        <div className="mt-3 rounded-xl bg-marca-50 px-3 py-2 text-xs text-marca-800 ring-1 ring-marca-200">
+          <p className="font-semibold">Problemas do agendador nas últimas 24 h</p>
+          {d.falhas_agendador.map((f, i) => (
+            <p key={i} className="mt-1 break-words">
+              <b className="tabular-nums">{new Date(f.em).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</b> · {f.titulo ?? 'rodada'}{' '}
+              · {ETAPAS_AGENDADOR[f.etapa] ?? f.etapa}: <span className="font-mono">{f.mensagem}</span>
+            </p>
+          ))}
+        </div>
+      )}
+      {d && 'avisos' in d && (
+        <div className="mt-3 rounded-xl bg-slate-50 px-3 py-2 text-xs text-slate-700 ring-1 ring-slate-200">
+          <p className="font-semibold">Avisos no celular nas últimas 24 h</p>
+          {!d.aviso_automatico && <p className="mt-1 font-semibold text-ouro-700">O aviso automático "pergunta no ar" está desligado em Notificações.</p>}
+          {d.avisos.length === 0 && <p className="mt-1">Nenhum aviso registrado.</p>}
+          {d.avisos.map((a, i) => (
+            <p key={i} className="mt-1">
+              <b className="tabular-nums">{new Date(a.criado_em).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</b> · {a.titulo} ·{' '}
+              {a.concluido_em ? `${a.enviados} enviado(s)${a.falhas ? `, ${a.falhas} falha(s)` : ''}` : 'enviando…'}
+            </p>
+          ))}
+          {d.respostas_envio?.some((x) => x.status_code !== 200) && (
+            <p className="mt-1 break-words text-marca-700">
+              A função de envio respondeu com erro:{' '}
+              <span className="font-mono">
+                {d.respostas_envio.filter((x) => x.status_code !== 200).slice(0, 2).map((x) => `${x.status_code ?? 'sem resposta'} ${x.mensagem ?? ''}`).join(' · ')}
+              </span>
+            </p>
+          )}
+        </div>
+      )}
     </Card>
   )
+}
+
+const ETAPAS_AGENDADOR = {
+  fechar: 'não conseguiu encerrar',
+  pular: 'não conseguiu pular',
+  pulada: 'pulada',
+  abrir: 'erro ao abrir (entrou no ar sem anúncio)',
+  'abrir sem anúncio': 'não conseguiu abrir',
 }
 
 function PlacarAoVivo({ rodada, respostas, conteudo, encerrar, ocupado }) {

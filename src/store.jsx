@@ -78,20 +78,46 @@ export function DataProvider({ children }) {
       .map((d) => d?.getTime())
       .filter((t) => t && t > agora)
       .sort((a, b) => a - b)[0]
-    if (!proxima || proxima - agora > 6 * 3600_000) return
-    const espera = proxima - agora
-    const timers = [1500, 5000].map((folga) => setTimeout(() => recarregar('rodadas'), espera + folga))
+    // Atrasada: no horário e ainda não aberta, ou passou do encerramento e ainda no ar → confere a cada 5 s
+    const atrasada = dados.rodadas.some((r) => {
+      if (r.modo !== 'automatico') return false
+      const ini = instanteRodada(r.data, r.horario)?.getTime()
+      const fim = instanteRodada(r.data, r.horario_fim)?.getTime()
+      if (!ini || !fim) return false
+      return (r.status === 'agendada' && ini + 3000 < agora && fim > agora) || (r.status === 'no_ar' && fim + 3000 < agora && agora - fim < 3600_000)
+    })
+    const timers = []
+    if (atrasada) timers.push(setTimeout(() => recarregar('rodadas'), 5000))
+    if (proxima && proxima - agora <= 6 * 3600_000) {
+      const espera = proxima - agora
+      timers.push(...[1500, 5000].map((folga) => setTimeout(() => recarregar('rodadas'), espera + folga)))
+    }
     return () => timers.forEach(clearTimeout)
   }, [usuarioId, dados.rodadas, recarregar])
 
+  // Recalcula "no ar" e "próxima" com o passar do tempo, mesmo sem novidade do servidor
+  const [tique, setTique] = useState(0)
+  useEffect(() => {
+    const t = setInterval(() => setTique((n) => n + 1), 10_000)
+    return () => clearInterval(t)
+  }, [])
+
   const value = useMemo(() => {
     const { rodadas } = dados
-    const rodadaNoAr = rodadas.find((r) => r.status === 'no_ar') ?? null
-    // Próxima = primeira agendada depois de agora (rodada sem data conta como de hoje).
+    const agoraMs = agoraServidor().getTime()
+    const fimMs = (r) => instanteRodada(r.data, r.horario_fim)?.getTime()
+    // Automática que passou do encerramento (com folga) não conta mais como no ar, mesmo se o servidor
+    // ainda não a fechou; a reaberta à mão pelo admin depois do horário continua valendo.
+    const vencida = (r) =>
+      r.modo === 'automatico' && fimMs(r) && fimMs(r) + 20_000 < agoraMs && !(r.no_ar_em && new Date(r.no_ar_em).getTime() >= fimMs(r))
+    const rodadaNoAr = rodadas.find((r) => r.status === 'no_ar' && !vencida(r)) ?? null
+    // Próxima = primeira agendada que ainda não terminou (rodada sem data conta como de hoje).
+    // A que já está no horário, mas o servidor ainda não abriu, continua sendo a próxima.
     const hoje = hojeSP()
     const agora = `${hoje} ${horaSP()}`
     const quando = (r) => `${r.data ?? hoje} ${r.horario}`
-    const proximaRodada = rodadas.filter((r) => r.status === 'agendada' && quando(r) > agora).sort((a, b) => quando(a).localeCompare(quando(b)))[0] ?? null
+    const aindaVem = (r) => (r.data && r.horario_fim ? fimMs(r) > agoraMs : quando(r) > agora)
+    const proximaRodada = rodadas.filter((r) => r.status === 'agendada' && r.id !== rodadaNoAr?.id && aindaVem(r)).sort((a, b) => quando(a).localeCompare(quando(b)))[0] ?? null
     return {
       ...dados,
       modoApresentacao: dados.configuracoes?.modo_apresentacao ?? false,
@@ -103,7 +129,7 @@ export function DataProvider({ children }) {
       recarregar,
       recarregarMinhasRespostas,
     }
-  }, [dados, minhasRespostas, carregando, erro, recarregar, recarregarMinhasRespostas])
+  }, [dados, minhasRespostas, carregando, erro, recarregar, recarregarMinhasRespostas, tique]) // eslint-disable-line react-hooks/exhaustive-deps
 
   return <DataContext.Provider value={value}>{children}</DataContext.Provider>
 }
